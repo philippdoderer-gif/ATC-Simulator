@@ -9,11 +9,11 @@ canvas{display:block;touch-action:none}
 .s{border-left:4px solid #6aa8ff;padding:4px 8px;margin:4px 0;background:#141b33;border-radius:6px;cursor:pointer}
 .s.dep{border-color:#ffb23e}.s.sel{outline:2px solid #4fe0b6}
 #bot{left:10px;right:10px;bottom:10px}#log{height:84px;overflow:auto;margin-bottom:6px}
-button{background:#232c4d;color:#eef;border:1px solid #3a4874;border-radius:7px;padding:7px 10px;margin:2px;cursor:pointer}
+select,button{background:#232c4d;color:#eef;border:1px solid #3a4874;border-radius:7px;padding:7px 10px;margin:2px;cursor:pointer}
 #ptt{-webkit-user-select:none;user-select:none;touch-action:none}#ptt.on{background:#c0392b}input{background:#0d1226;color:#eef;border:1px solid #3a4874;border-radius:7px;padding:8px;width:min(420px,60vw)}
 a{color:#4fe0b6}
 </style></head><body>
-<div id="top" class="p"><b>EDDM Tower</b><br>Score <span id="sc">0</span><br><small>Drag: look · Wheel / pinch: zoom<br>Hold SPACE or 🎙: talk</small><br><button id="bino">Track selected</button><br><small><a href="index.html">← ATC Simulator</a> · Map © OpenStreetMap</small></div>
+<div id="top" class="p"><b>EDDM Tower</b><br>Score <span id="sc">0</span><br><small>Drag: look · Wheel / pinch: zoom<br>Hold SPACE or 🎙: talk</small><br><button id="bino">Track selected</button><br><select id="tod"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select> <select id="wx"><option value="clear">Clear</option><option value="cloudy">Cloudy</option><option value="rain">Rain</option><option value="fog">Fog</option></select><br><small><a href="index.html">← ATC Simulator</a> · Map © OpenStreetMap</small></div>
 <div id="strips" class="p"></div>
 <div id="bot" class="p"><div id="log"></div>
 <button id="ptt">🎙 Hold to talk</button>
