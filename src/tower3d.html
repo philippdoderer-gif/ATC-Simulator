@@ -4,22 +4,22 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#eef;font:14px system-ui,sans-serif}
 canvas{display:block;touch-action:none}
-.p{position:fixed;background:rgba(8,12,24,.82);border:1px solid #2b3658;border-radius:10px;padding:10px}
+.p{position:fixed;background:rgba(12,15,20,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:9px}
 #top{top:10px;left:10px}#strips{top:10px;right:10px;width:250px;max-height:60vh;overflow:auto}
-.s{border-left:4px solid #6aa8ff;padding:4px 8px;margin:4px 0;background:#141b33;border-radius:6px;cursor:pointer}
+.s{border-left:4px solid #6aa8ff;padding:4px 8px;margin:4px 0;background:rgba(255,255,255,.07);border-radius:6px;cursor:pointer}
 .s.dep{border-color:#ffb23e}.s.sel{outline:2px solid #4fe0b6}
-#bot{left:10px;right:10px;bottom:10px}#log{height:84px;overflow:auto;margin-bottom:6px}
-select,button{background:#232c4d;color:#eef;border:1px solid #3a4874;border-radius:7px;padding:7px 10px;margin:2px;cursor:pointer}
-#ptt{-webkit-user-select:none;user-select:none;touch-action:none}#ptt.on{background:#c0392b}input{background:#0d1226;color:#eef;border:1px solid #3a4874;border-radius:7px;padding:8px;width:min(420px,60vw)}
+#bot{left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 40px);bottom:10px;padding:6px 9px}#log{height:38px;overflow:auto;margin-bottom:4px;font-size:13px}
+select,button{background:rgba(255,255,255,.1);color:#f2f4f7;border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:7px 10px;margin:2px;cursor:pointer}
+#ptt{-webkit-user-select:none;user-select:none;touch-action:none}#ptt.on{background:#c0392b}option{color:#111}input{background:rgba(0,0,0,.35);color:#eef;border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:8px;width:min(330px,50vw)}
 a{color:#4fe0b6}
 </style></head><body>
-<div id="top" class="p"><b>EDDM Tower</b><br>Score <span id="sc">0</span><br><small>Drag: look · Wheel / pinch: zoom<br>Hold SPACE or 🎙: talk</small><br><button id="bino">Track selected</button><br><select id="tod"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select> <select id="wx"><option value="clear">Clear</option><option value="cloudy">Cloudy</option><option value="rain">Rain</option><option value="fog">Fog</option></select> <select id="q"><option value="high">Quality: high</option><option value="low">Quality: low</option></select><br><small><a href="index.html">← ATC Simulator</a> · Map © OpenStreetMap</small></div>
+<div id="top" class="p"><b>EDDM Tower</b><br>Score <span id="sc">0</span><br><small>Drag: look · Wheel / pinch: zoom<br>Hold SPACE or 🎙: talk</small><br><select id="cam"><option value="tower">Tower view</option><option value="follow">Follow aircraft</option><option value="apron">Apron camera</option></select><br><button id="bino">Track selected</button><button id="nextc">Next gate</button><br><select id="tod"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select> <select id="wx"><option value="clear">Clear</option><option value="cloudy">Cloudy</option><option value="rain">Rain</option><option value="fog">Fog</option></select> <select id="q"><option value="high">Quality: high</option><option value="low">Quality: low</option></select><br><small><a href="index.html">← ATC Simulator</a> · Map © OpenStreetMap</small></div>
 <div id="strips" class="p"></div>
 <div id="bot" class="p"><div id="log"></div>
 <button id="ptt">🎙 Hold to talk</button>
 <button data-c="cleared to land">Cleared to land</button><button data-c="line up and wait">Line up and wait</button><button data-c="cleared for takeoff">Cleared for takeoff</button><button data-c="go around">Go around</button>
 <form id="f" style="display:inline"><input id="txt" placeholder="or type: Lufthansa 456 cleared to land runway 26 right" autocomplete="off"></form></div>
-<script src="vendor/three.min.js?v=3"></script>
+<script src="vendor/three.min.js?v=4"></script>
 <script>const M=/*DATA*/;</script>
 <script>/*APP*/</script>
 </body></html>
