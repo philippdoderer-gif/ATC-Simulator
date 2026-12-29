@@ -82,9 +82,14 @@ $('ptt').onpointerdown=talk;$('ptt').onpointerup=$('ptt').onpointerleave=stop;
 onkeydown=e=>{if(e.code==='Space'&&e.target.tagName!=='INPUT'){e.preventDefault();if(!e.repeat)talk()}};onkeyup=e=>{if(e.code==='Space')stop()};
 /* camera: look around from the cab */
 let yaw=-Math.PI/2,pitch=-.09,drag=null;const cv=R.domElement;
-cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];track=false;cv.setPointerCapture(e.pointerId)};cv.onpointerup=()=>drag=null;
-cv.onpointermove=e=>{if(!drag)return;const k=cam.fov/55*.004;yaw+=(e.clientX-drag[0])*k;pitch=Math.max(-1.2,Math.min(.5,pitch+(e.clientY-drag[1])*k));drag=[e.clientX,e.clientY]};
-cv.onwheel=e=>{cam.fov=Math.max(6,Math.min(75,cam.fov*(e.deltaY>0?1.1:.9)));cam.updateProjectionMatrix()};
+const fingers=new Map();let pinch=0;
+const zoom=f=>{cam.fov=Math.max(6,Math.min(75,cam.fov*f));cam.updateProjectionMatrix()};
+cv.onpointerdown=e=>{fingers.set(e.pointerId,[e.clientX,e.clientY]);cv.setPointerCapture(e.pointerId);pinch=0;drag=[e.clientX,e.clientY]};
+cv.onpointerup=cv.onpointercancel=e=>{fingers.delete(e.pointerId);pinch=0;drag=null};
+cv.onpointermove=e=>{if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,[e.clientX,e.clientY]);
+ if(fingers.size>1){const[a,b]=[...fingers.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch&&d)zoom(pinch/d);pinch=d;drag=null;return}
+ if(!drag)return;track=false;const k=cam.fov/55*.004;yaw+=(e.clientX-drag[0])*k;pitch=Math.max(-1.2,Math.min(.5,pitch+(e.clientY-drag[1])*k));drag=[e.clientX,e.clientY]};
+cv.onwheel=e=>zoom(e.deltaY>0?1.1:.9);
 $('bino').onclick=()=>{if(sel){track=true;cam.fov=14;cam.updateProjectionMatrix()}};
 function step(dt){for(const p of[...P]){const r=RW[p.rw];
  if(p.st==='final'){p.d+=p.v*dt;const alt=Math.max(2,(300-p.d)*.0524);
