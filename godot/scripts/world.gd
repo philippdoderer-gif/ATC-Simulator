@@ -15,11 +15,21 @@ var flood_lights: Array[SpotLight3D] = []
 var flood_heads: StandardMaterial3D
 var parked: Array[Node3D] = []
 
+var bld: Dictionary = {}
+var pave_mats: Array = []
+var bld_rect := Rect2()
 var center := Vector2.ZERO
 var field := Rect2()     # centre of the terminal area (map)
 
 func build(data: Dictionary, quality_high: bool) -> void:
 	D = data
+	var bf := String(Cfg.cfg().file).replace(".json", "_bld.json")
+	if FileAccess.file_exists(bf):
+		bld = JSON.parse_string(FileAccess.get_file_as_string(bf))
+		var mn := Vector2(INF, INF); var mx := -mn
+		for b in bld.b:
+			mn = mn.min(Vector2(b.p[0], b.p[1])); mx = mx.max(Vector2(b.p[0], b.p[1]))
+		bld_rect = Rect2(mn, mx - mn)
 	var c: Dictionary = Cfg.cfg()
 	tower_eye = Kit.P(c.tower.x, c.tower.y, c.eye)
 	var n := 0
@@ -47,6 +57,13 @@ func build(data: Dictionary, quality_high: bool) -> void:
 	_buildings()
 	_tower()
 	_masts(quality_high)
+	_grass(quality_high)
+	# ground, pavement and markings go on layer 2: the reflection camera leaves them out
+	for ch in get_children():
+		if ch is MeshInstance3D:
+			var bb: AABB = (ch as MeshInstance3D).get_aabb()
+			if bb.size.y < 0.6 and bb.position.y + ch.position.y < 0.5:
+				(ch as MeshInstance3D).layers = 2
 
 # ---------------------------------------------------------------- countryside
 func _countryside(hq: bool) -> void:
@@ -147,13 +164,18 @@ func _countryside(hq: bool) -> void:
 	for i in 2:
 		var m: StandardMaterial3D = tree_mesh.surface_get_material(i)
 		m.vertex_color_use_as_albedo = true
+		if i == 0:   # foliage: light shines through the leaves
+			m.subsurf_scatter_enabled = true
+			m.subsurf_scatter_strength = 0.3
+			m.backlight_enabled = true
+			m.backlight = Color(0.18, 0.24, 0.08)
 	# villages (approximate positions of Freising, Hallbergmoos, Erding, Moosburg, Eitting, Attaching, Schwaig)
 	var towns := [[-8200, 3200, 900], [-5400, -5600, 650], [9800, -7400, 1000], [8500, 13500, 700], [6200, -2900, 350],
 		[-4300, 1900, 280], [3600, 3100, 300], [-1500, -4300, 300], [12500, 2500, 400], [-12000, -2000, 500]]
 	var hk := Kit.new()
 	var rk := Kit.new()
 	for t in towns:
-		if field.grow(t[2] + 400.0).has_point(Vector2(t[0], t[1])):
+		if field.grow(t[2] + 400.0).has_point(Vector2(t[0], t[1])) or bld_rect.grow(t[2]).has_point(Vector2(t[0], t[1])):
 			continue
 		var n := int(t[2] * t[2] / 9000.0)
 		for k in n:
@@ -241,6 +263,121 @@ func _mountains(b0: float, b1: float, r0: float, r1: float, peak: float, base_h:
 	alps = Kit.mi(self, m, alps_mat, false)
 	alps.extra_cull_margin = 4000
 
+# ---------------------------------------------------------------- grass (procedural instancing)
+## tufts scattered on the grass around the tower; cells near pavement or buildings stay empty
+func _grass(hq: bool) -> void:
+	var C := 20.0
+	var R := 1400.0
+	var o := Vector2(tower_eye.x, -tower_eye.z)
+	var N := int(R * 2.0 / C)
+	var blocked := PackedByteArray()
+	blocked.resize(N * N)
+	var mark := func(p: Vector2, r: float) -> void:
+		var i0 := int((p.x - r - o.x + R) / C); var i1 := int((p.x + r - o.x + R) / C)
+		var j0 := int((p.y - r - o.y + R) / C); var j1 := int((p.y + r - o.y + R) / C)
+		for j in range(maxi(j0, 0), mini(j1, N - 1) + 1):
+			for i in range(maxi(i0, 0), mini(i1, N - 1) + 1):
+				blocked[j * N + i] = 1
+	var seg := func(a: Vector2, b: Vector2, r: float) -> void:
+		var l := a.distance_to(b)
+		var n := int(l / (C * 0.5)) + 1
+		for k in n + 1:
+			mark.call(a.lerp(b, float(k) / n), r)
+	for t in D.tp:
+		seg.call(Vector2(t[0], t[1]), Vector2(t[2], t[3]), 22.0)
+	for sl in D.sl:
+		for i in range(0, sl.size() - 3, 2):
+			seg.call(Vector2(sl[i], sl[i + 1]), Vector2(sl[i + 2], sl[i + 3]), 10.0)
+	for r in D.rw:
+		seg.call(Vector2(r.a[0], r.a[1]), Vector2(r.b[0], r.b[1]), r.w * 0.5 + 25.0)
+	var polys: Array = D.ap.duplicate()
+	for b in bld.get("b", []):
+		polys.append(b.p)
+	for p in polys:
+		var pts := PackedVector2Array()
+		var bb := Rect2(Vector2(p[0], p[1]), Vector2.ZERO)
+		for i in range(0, p.size() - 1, 2):
+			pts.append(Vector2(p[i], p[i + 1]))
+			bb = bb.expand(pts[-1])
+		if not Rect2(o - Vector2(R, R), Vector2(R, R) * 2.0).intersects(bb.grow(C)):
+			continue
+		var i0 := int((bb.position.x - o.x + R) / C) - 1; var i1 := int((bb.end.x - o.x + R) / C) + 1
+		var j0 := int((bb.position.y - o.y + R) / C) - 1; var j1 := int((bb.end.y - o.y + R) / C) + 1
+		for j in range(maxi(j0, 0), mini(j1, N - 1) + 1):
+			for i in range(maxi(i0, 0), mini(i1, N - 1) + 1):
+				if blocked[j * N + i] == 0:
+					var q := o - Vector2(R, R) + Vector2(i + 0.5, j + 0.5) * C
+					if Geometry2D.is_point_in_polygon(q, pts) or _near_poly(q, pts, C * 0.8):
+						blocked[j * N + i] = 1
+	# tuft mesh: 5 blades in a fan
+	var k := Kit.new()
+	var tuft := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for b in 5:
+		var a := b * TAU / 5.0 + 0.4
+		var d := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-d.z, 0, d.x) * 0.06
+		var lean := d * 0.18
+		var hgt := 0.45 + 0.15 * float(b % 2)
+		var v := [d * 0.08 - side, d * 0.08 + side, d * 0.08 + lean + Vector3(0, hgt, 0)]
+		var uv := [Vector2(0, 0), Vector2(1, 0), Vector2(0.5, 1)]
+		for i in 3:
+			st.set_normal(Vector3.UP)
+			st.set_uv(uv[i])
+			st.add_vertex(v[i])
+	st.commit(tuft)
+	k = null
+	var mat := Kit.shader_mat("res://shaders/grass.gdshader")
+	mats_wet.append(mat)
+	tuft.surface_set_material(0, mat)
+	var xf: Array[Transform3D] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var per := 7 if hq else 2
+	for j in N:
+		for i in N:
+			if blocked[j * N + i] != 0:
+				continue
+			var cc := o - Vector2(R, R) + Vector2(i + 0.5, j + 0.5) * C
+			var dd := cc.distance_to(o)
+			if dd > R:
+				continue
+			var n := int(per * (1.0 if dd < 500.0 else 0.4))
+			for m in n:
+				var q := cc + Vector2(rng.randf_range(-C, C), rng.randf_range(-C, C)) * 0.5
+				var sc: float = rng.randf_range(1.2, 2.6)
+				xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.8, 1.4), sc)), Kit.P(q.x, q.y, 0.0)))
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.instance_count = xf.size()
+	mm.mesh = tuft
+	for i in xf.size():
+		mm.set_instance_transform(i, xf[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+	print("grass tufts ", xf.size())
+
+static func _near_poly(q: Vector2, pts: PackedVector2Array, r: float) -> bool:
+	for i in pts.size():
+		var a := pts[i]; var b := pts[(i + 1) % pts.size()]
+		if Geometry2D.get_closest_point_to_segment(q, a, b).distance_to(q) < r:
+			return true
+	return false
+
+# ---------------------------------------------------------------- PBR textures (Poly Haven, CC0)
+static func tex(name: String, map: String) -> Texture2D:
+	return load("res://textures/%s/%s.jpg" % [name, map])
+
+static func _pbr(m: ShaderMaterial, name: String, scale: float) -> void:
+	m.set_shader_parameter("tex_diff", tex(name, "diff"))
+	m.set_shader_parameter("tex_nor", tex(name, "nor"))
+	m.set_shader_parameter("tex_arm", tex(name, "arm"))
+	m.set_shader_parameter("tex_scale", scale)
+	m.set_shader_parameter("use_tex", 1.0)
+
 # ---------------------------------------------------------------- pavement
 func _surfaces() -> void:
 	var concrete := Kit.shader_mat("res://shaders/pavement.gdshader")
@@ -254,6 +391,10 @@ func _surfaces() -> void:
 	rwmat.set_shader_parameter("var_amount", 0.06)
 	rwmat.set_shader_parameter("stains", 0.08)
 	mats_wet.append_array([concrete, asphalt, rwmat])
+	_pbr(concrete, "concrete_pavement", 5.0)
+	_pbr(asphalt, "clean_asphalt", 3.0)
+	_pbr(rwmat, "clean_asphalt", 3.5)
+	pave_mats = [concrete, asphalt, rwmat]
 	var k := Kit.new()
 	for p in D.ap:
 		k.poly(p, 0.0)
@@ -457,6 +598,11 @@ func _lamp_multimesh(m: Mesh, items: Array, c: Color, rabbit: bool) -> ShaderMat
 
 # ---------------------------------------------------------------- buildings
 func _buildings() -> void:
+	if not bld.is_empty():
+		var arch := Architect.new()
+		add_child(arch)
+		arch.build(self, bld)
+		return
 	var b := Kit.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
@@ -479,23 +625,25 @@ func _tower() -> void:
 	# lathe meshes are built around X and turned upright (X -> Y)
 	var c := Vector3(tower_eye.x, 0, tower_eye.z)
 	var up := Vector3(0, 0, 90)
+	var hk := tower_eye.y / 71.0      # scale the generic tower to the real cab height
 	var k := Kit.new()
 	k.lathe([Vector2(0, 7.5), Vector2(58, 5.2), Vector2(63, 7.5), Vector2(66, 10.8), Vector2(67, 10.8)], 28)
 	var mi := Kit.mi(self, k.mesh(), Kit.std(Color(0.9, 0.9, 0.88), 0.6))
 	mi.rotation_degrees = up
 	mi.position = c
+	mi.scale = Vector3(hk, 1, 1)
 	var cab := Kit.new()
 	cab.lathe([Vector2(0, 10.8), Vector2(5.5, 12.4), Vector2(6.0, 11.2)], 20)
 	var ci := Kit.mi(self, cab.mesh(), Kit.std(Color(0.16, 0.24, 0.30), 0.04, 0.7))
 	ci.rotation_degrees = up
-	ci.position = c + Vector3(0, 67, 0)
+	ci.position = c + Vector3(0, 67 * hk, 0)
 	var roof := Kit.new()
 	roof.lathe([Vector2(0, 12.8), Vector2(1.2, 12.8), Vector2(2.0, 4.0), Vector2(2.1, 0.01)], 20)
 	var ri := Kit.mi(self, roof.mesh(), Kit.std(Color(0.85, 0.85, 0.85), 0.5))
 	ri.rotation_degrees = up
-	ri.position = c + Vector3(0, 73, 0)
+	ri.position = c + Vector3(0, 73 * hk, 0)
 	var ant := Kit.new()
-	ant.cyl(c + Vector3(0, 75, 0), c + Vector3(0, 88, 0), 0.25, 6)
+	ant.cyl(c + Vector3(0, 75 * hk, 0), c + Vector3(0, 88 * hk, 0), 0.25, 6)
 	Kit.mi(self, ant.mesh(), Kit.std(Color(0.8, 0.1, 0.1), 0.5))
 
 func _masts(hq: bool) -> void:

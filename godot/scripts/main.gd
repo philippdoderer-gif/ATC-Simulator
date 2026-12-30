@@ -15,6 +15,9 @@ var sky_mat: ShaderMaterial
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
 var rain: GPUParticles3D
+var night_f := 0.0
+var refl_vp: SubViewport
+var refl_cam: Camera3D
 var hq := not (OS.has_feature("mobile") or OS.has_feature("web_ios") or OS.has_feature("web_android"))
 var hour := 12.0
 var live_time := true
@@ -74,6 +77,11 @@ func _ready() -> void:
 	cam.attributes = ca
 	add_child(cam)
 	cam.position = world.tower_eye
+	# look at the touchdown zone of the arrival runway
+	var ra: Dictionary = world.RW[Cfg.cfg().arr[0]]
+	var tdz := Vector2(ra.x + ra.ux * 600.0, ra.y + ra.uy * 600.0)
+	var to := tdz - Vector2(world.tower_eye.x, -world.tower_eye.z)
+	yaw = atan2(-to.x, to.y)
 	_rain()
 	hud = Hud.new()
 	add_child(hud)
@@ -135,6 +143,9 @@ func _environment() -> void:
 	var sky := Sky.new()
 	sky_mat = Kit.shader_mat("res://shaders/sky.gdshader")
 	sky.sky_material = sky_mat
+	sky_mat.set_shader_parameter("hdri", load("res://textures/sky_partly_cloudy.png"))
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		sky_mat.set_shader_parameter("hdri_gamma", 1.0)
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.sky = sky
@@ -154,6 +165,7 @@ func _environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.08
+	env.adjustment_color_correction = _grade_lut()
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -176,6 +188,27 @@ func _environment() -> void:
 	moon.rotation_degrees = Vector3(-35, 140, 0)
 	add_child(moon)
 
+## colour grading: a 3D LUT with a gentle filmic S-curve, cool shadows and warm highlights
+func _grade_lut() -> ImageTexture3D:
+	var n := 17
+	var imgs: Array[Image] = []
+	for b in n:
+		var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+		for g in n:
+			for r in n:
+				var c := Vector3(r, g, b) / float(n - 1)
+				var l := c.dot(Vector3(0.2126, 0.7152, 0.0722))
+				var curve := func(x: float) -> float: return x + 0.10 * x * (1.0 - x) * (x - 0.5) * 4.0
+				c = Vector3(curve.call(c.x), curve.call(c.y), curve.call(c.z))
+				var sh := 1.0 - smoothstep(0.0, 0.45, l)
+				var hi := smoothstep(0.55, 1.0, l)
+				c += Vector3(-0.012, 0.004, 0.022) * sh + Vector3(0.020, 0.008, -0.016) * hi
+				img.set_pixel(r, g, Color(clampf(c.x, 0, 1), clampf(c.y, 0, 1), clampf(c.z, 0, 1)))
+		imgs.append(img)
+	var t := ImageTexture3D.new()
+	t.create(Image.FORMAT_RGB8, n, n, n, false, imgs)
+	return t
+
 func _quality_effects() -> void:
 	env.ssao_enabled = hq
 	env.ssao_radius = 2.0
@@ -185,7 +218,14 @@ func _quality_effects() -> void:
 	env.ssr_max_steps = 56
 	env.ssr_fade_in = 0.1
 	env.ssr_fade_out = 2.0
-	env.volumetric_fog_enabled = hq and weather in [3, 4]
+	env.volumetric_fog_enabled = hq and (weather in [3, 4] or night_f > 0.5)
+	# bloom: tight halo around lights plus a wide soft one (high quality only)
+	env.set_glow_level(0, 0.0)
+	env.set_glow_level(1, 0.6)
+	env.set_glow_level(2, 1.0)
+	env.set_glow_level(4, 0.6 if hq else 0.0)
+	env.set_glow_level(6, 0.3 if hq else 0.0)
+	_reflection(hq and weather == 3)
 	get_viewport().msaa_3d = Viewport.MSAA_2X if hq else Viewport.MSAA_DISABLED
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not hq else Viewport.SCREEN_SPACE_AA_DISABLED
 	get_viewport().use_taa = hq
@@ -237,7 +277,9 @@ func _apply_conditions() -> void:
 	var fogc := Color(0.62, 0.70, 0.80).lerp(Color(0.66, 0.66, 0.67), overcast).lerp(Color(0.02, 0.025, 0.04), night)
 	fogc = fogc.lerp(Color(0.95, 0.62, 0.42), golden * (1.0 - night) * 0.4 * (1.0 - overcast))
 	env.fog_light_color = fogc
-	env.volumetric_fog_density = 0.004 if weather == 4 else 0.0015
+	night_f = night
+	env.volumetric_fog_density = 0.004 if weather == 4 else (0.0015 if weather == 3 else 0.0006)
+	sky_mat.set_shader_parameter("hdri_mix", [0.0, 1.0, 0.55, 0.0, 0.0][weather])
 	env.volumetric_fog_albedo = Color(0.9, 0.9, 0.92)
 	env.volumetric_fog_length = 1200.0
 	env.glow_intensity = lerpf(0.5, 1.2, night)
@@ -256,6 +298,43 @@ func _apply_conditions() -> void:
 		rain.visible = weather == 3
 	_quality_effects()
 	hud.clock_lbl.text = "Local time %02d:%02d" % [int(hour), int(fmod(hour, 1.0) * 60.0)]
+
+# ------------------------------------------------------------------ planar reflection (wet pavement)
+## a second camera mirrored in the ground plane renders the scene (without ground and pavement, layer 2)
+## into a small texture; the pavement shader projects each fragment with that camera's matrix
+func _reflection(on: bool) -> void:
+	if on and refl_vp == null:
+		refl_vp = SubViewport.new()
+		refl_vp.size = Vector2i(640, 360)
+		refl_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		refl_vp.msaa_3d = Viewport.MSAA_DISABLED
+		add_child(refl_vp)
+		refl_cam = Camera3D.new()
+		refl_cam.cull_mask = 0xFFFFF & ~2
+		refl_cam.far = 9000.0
+		refl_vp.add_child(refl_cam)
+		for m: ShaderMaterial in world.pave_mats:
+			m.set_shader_parameter("refl_tex", refl_vp.get_texture())
+	if refl_vp:
+		refl_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	for m: ShaderMaterial in world.pave_mats:
+		m.set_shader_parameter("refl_on", 1.0 if on else 0.0)
+
+func _update_reflection() -> void:
+	if refl_vp == null or refl_vp.render_target_update_mode == SubViewport.UPDATE_DISABLED:
+		return
+	var c := get_viewport().get_camera_3d()
+	var t := c.global_transform
+	var fwd := -t.basis.z
+	var pos := Vector3(t.origin.x, -t.origin.y, t.origin.z)
+	var f2 := Vector3(fwd.x, -fwd.y, fwd.z)
+	refl_cam.fov = c.fov
+	refl_cam.near = maxf(c.near, 0.5)
+	refl_vp.size = Vector2i(get_viewport().size) / 2
+	refl_cam.look_at_from_position(pos, pos + f2, Vector3.UP)
+	var vp: Projection = refl_cam.get_camera_projection() * Projection(refl_cam.global_transform.affine_inverse())
+	for m: ShaderMaterial in world.pave_mats:
+		m.set_shader_parameter("refl_vp", vp)
 
 func _rain() -> void:
 	rain = GPUParticles3D.new()
@@ -290,6 +369,7 @@ func _rain() -> void:
 func _process(dt: float) -> void:
 	if world == null:
 		return
+	_update_reflection()
 	if not traffic.remote:
 		tA -= dt; tD -= dt
 		var n := traffic.P.size() + center.C.size()

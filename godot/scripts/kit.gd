@@ -8,6 +8,9 @@ var uv := PackedVector2Array()
 var col := PackedColorArray()
 var with_color := false
 var color := Color.WHITE
+var uv2 := PackedVector2Array()
+var with_uv2 := false
+var u2 := Vector2.ZERO          # second UV for every new vertex (style data for shaders)
 
 static func P(x: float, y: float, h: float = 0.0) -> Vector3:
 	return Vector3(x, h, -y)
@@ -24,6 +27,8 @@ func tri(a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vecto
 	uv.append(ua); uv.append(ub); uv.append(uc)
 	if with_color:
 		col.append(color); col.append(color); col.append(color)
+	if with_uv2:
+		uv2.append(u2); uv2.append(u2); uv2.append(u2)
 
 ## Flat-shaded triangle facing roughly along `facing`.
 func ftri(a: Vector3, b: Vector3, c: Vector3, facing: Vector3, ua := Vector2.ZERO, ub := Vector2.ZERO, uc := Vector2.ZERO) -> void:
@@ -177,11 +182,13 @@ func mesh(into: ArrayMesh = null) -> ArrayMesh:
 	arr[Mesh.ARRAY_TEX_UV] = uv
 	if with_color:
 		arr[Mesh.ARRAY_COLOR] = col
+	if with_uv2:
+		arr[Mesh.ARRAY_TEX_UV2] = uv2
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	return m
 
 func clear() -> void:
-	v.clear(); n.clear(); uv.clear(); col.clear()
+	v.clear(); n.clear(); uv.clear(); col.clear(); uv2.clear()
 
 static func mi(parent: Node, m: Mesh, mat: Material, shadows := true) -> MeshInstance3D:
 	var o := MeshInstance3D.new()

@@ -8,6 +8,18 @@ uniform vec2 drift = vec2(0.0);
 uniform vec3 haze_tint : source_color = vec3(1.0);
 uniform vec3 sun_dir = vec3(0.0, 0.5, 0.8);
 uniform vec3 sun_col : source_color = vec3(1.0);
+// photographed sky (HDRI, Poly Haven CC0), turned so its sun lines up with the real sun
+uniform sampler2D hdri : filter_linear_mipmap, repeat_enable;
+uniform float hdri_mix = 0.0;
+uniform float hdri_gamma = 2.2;   // the Compatibility renderer samples it already linearised
+const float HDRI_SUN_U = 0.5947;
+const float HDRI_ROWS = 528.0 / 1024.0;   // the PNG holds the upper half (+16 rows)
+vec3 photo_sky(vec3 d, vec3 s) {
+	float u = 0.5 + atan(d.x, -d.z) / 6.2831853 - (0.5 + atan(s.x, -s.z) / 6.2831853) + HDRI_SUN_U;
+	float v = acos(clamp(max(d.y, 0.003), -1.0, 1.0)) / 3.14159265 / HDRI_ROWS;
+	vec3 c = texture(hdri, vec2(u, v)).rgb;
+	return pow(c, vec3(hdri_gamma)) * 2.0;
+}
 
 vec3 base_sky(vec3 d, vec3 s){
 	float se = s.y;
@@ -53,6 +65,19 @@ void sky() {
 		vec3 shade = lit * mix(0.95, 0.45, thick + overcast * 0.3);
 		float silver = pow(max(dot(d, s), 0.0), 20.0) * (1.0 - thick) * 1.5;
 		c = mix(c, shade + lit * silver, cl * 0.95);
+	}
+	// photographed sky by day: tinted for low sun, darkened toward dusk
+	if (hdri_mix > 0.0 && d.y > -0.02) {
+		vec3 ph = photo_sky(d, s) * 0.72;
+		float low = 1.0 - smoothstep(0.05, 0.45, se);
+		ph *= mix(vec3(1.0), vec3(1.25, 0.82, 0.62), low * 0.8);
+		float k = hdri_mix * smoothstep(0.02, 0.18, se) * smoothstep(-0.02, 0.06, d.y);
+		vec3 sd = vec3(0.0);
+		if (!AT_CUBEMAP_PASS) {
+			float mu = dot(d, s);
+			sd = sun_col * smoothstep(0.999965, 0.999985, mu) * 30.0 + vec3(1.0, 0.85, 0.6) * pow(max(mu, 0.0), 600.0) * 0.9;
+		}
+		c = mix(c, ph + sd, k);
 	}
 	// overcast: flat grey deck
 	vec3 grey = mix(vec3(0.02, 0.022, 0.028), vec3(0.62, 0.64, 0.67), day) * haze_tint;
