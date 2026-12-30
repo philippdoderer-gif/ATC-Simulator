@@ -5,7 +5,7 @@ Lumen-Licht, dazu die komplette Simulation aus der Web-/Godot-Version: Tower, Gr
 
 ## Einmalig installieren
 
-1. **Epic Games Launcher** → Unreal Engine → **UE 5.5 oder neuer** installieren.
+1. **Epic Games Launcher** → Unreal Engine → **UE 5.8** installieren.
 2. **Visual Studio 2022** (Community reicht) mit den Workloads
    *„Spieleentwicklung mit C++“* und *„Desktopentwicklung mit C++“* (inkl. Windows SDK).
 3. **Cesium for Unreal** (kostenlos): im Epic Launcher → *Fab* → „Cesium for Unreal“ suchen →

@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "",
+	"EngineAssociation": "5.8",
 	"Category": "",
 	"Description": "ATC Simulator - tower, ground and radar controller at Munich, Frankfurt and London Heathrow",
 	"Modules": [
