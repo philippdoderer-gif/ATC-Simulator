@@ -3,6 +3,10 @@ extends Node3D
 
 var world: World
 var traffic: Traffic
+var center: Center
+var radar: Radar
+var net: Net
+var t_snap := 0.0
 var vehicles: Vehicles
 var hud: Hud
 var cam: Camera3D
@@ -11,7 +15,7 @@ var sky_mat: ShaderMaterial
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
 var rain: GPUParticles3D
-var hq := not OS.has_feature("mobile")
+var hq := not (OS.has_feature("mobile") or OS.has_feature("web_ios") or OS.has_feature("web_android"))
 var hour := 12.0
 var live_time := true
 var weather := 1        # 0 clear, 1 few, 2 overcast, 3 rain, 4 fog
@@ -36,6 +40,12 @@ func _ready() -> void:
 			Cfg.airport = a.substr(10)
 		elif a.begins_with("--position="):
 			Cfg.position = a.substr(11)
+		elif a.begins_with("--room="):
+			Cfg.net_room = a.substr(7); Cfg.started = true
+		elif a == "--host":
+			Cfg.net_host = true
+		elif a.begins_with("--broker="):
+			Cfg.broker = a.substr(9)
 	if not Cfg.started:
 		add_child(Menu.new())
 		return
@@ -49,6 +59,10 @@ func _ready() -> void:
 	traffic = Traffic.new()
 	add_child(traffic)
 	traffic.setup(world)
+	center = Center.new()
+	add_child(center)
+	center.setup(traffic, world)
+	traffic.center = center
 	vehicles = Vehicles.new()
 	add_child(vehicles)
 	vehicles.setup(world, traffic, 34 if hq else 18, 40 if hq else 16)
@@ -68,15 +82,49 @@ func _ready() -> void:
 	hud.transmit.connect(_on_transmit)
 	hud.select.connect(func(f): selected = f)
 	hud.setting.connect(_on_setting)
+	radar = Radar.new()
+	radar.traffic = traffic; radar.center = center; radar.world = world
+	hud.add_child(radar)
+	hud.move_child(radar, 0)
+	radar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	radar.offset_left = 10; radar.offset_top = 10; radar.offset_right = -310; radar.offset_bottom = -215
+	radar.visible = Traffic.local("C")
+	radar.picked.connect(func(f): selected = f; hud.selected = f; _strips())
+	hud.radar_toggle.connect(func(on): radar.visible = on)
 	traffic.radio.connect(_on_radio)
-	traffic.changed.connect(func(): hud.strips(traffic.P))
+	center.radio.connect(_on_radio)
+	traffic.changed.connect(_strips)
+	center.changed.connect(_strips)
 	traffic.scored.connect(func(p): traffic.score += p; _score())
+	center.scored.connect(func(p): traffic.score += p; _score())
 	_score()
 	_apply_conditions()
 	hud.menu.connect(func(): Cfg.started = false; get_tree().reload_current_scene())
-	traffic.spawn_arrival(-5200.0)
-	traffic.spawn_departure(true)
-	traffic.spawn_departure(false)
+	if Cfg.net_room != "":
+		net = Net.new()
+		add_child(net)
+		net.state.connect(_on_state)
+		net.command.connect(_on_remote_command)
+		net.radio.connect(func(cs, msg, ctl):
+			if not cs.begins_with("@"):
+				_on_radio(cs, msg, ctl, false)
+			elif cs == "@" + net.me:
+				_on_radio("ATC", msg, "", false))
+		net.connected.connect(func(): hud.net_lbl.text = "Room %s · %s · connected" % [Cfg.net_room, "host" if Cfg.net_host else "guest"]; _peers())
+		net.failed.connect(func(w): hud.net_lbl.text = "Room %s · no connection (%s)" % [Cfg.net_room, w])
+		net.peers_changed.connect(_peers)
+		hud.net_lbl.visible = true
+		hud.net_lbl.text = "Room %s · connecting..." % Cfg.net_room
+		net.start(Cfg.net_room, Cfg.net_host)
+		if not Cfg.net_host:
+			traffic.remote = true
+			center.remote = true
+	if not traffic.remote:
+		traffic.spawn_arrival(-5200.0)
+		traffic.spawn_departure(true)
+		traffic.spawn_departure(false)
+		center.spawn_arrival(true)
+		center.spawn_arrival()
 	if shot_dir != "":
 		_shots()
 
@@ -242,16 +290,24 @@ func _rain() -> void:
 func _process(dt: float) -> void:
 	if world == null:
 		return
-	tA -= dt; tD -= dt
-	if tA < 0.0:
-		tA = randf_range(70.0, 110.0) * [1.6, 1.0, 0.65][Cfg.traffic]
-		if traffic.P.size() < [7, 10, 14][Cfg.traffic]:
-			traffic.spawn_arrival()
-	if tD < 0.0:
-		tD = randf_range(60.0, 100.0) * [1.6, 1.0, 0.65][Cfg.traffic]
-		if traffic.P.size() < [7, 10, 14][Cfg.traffic]:
-			traffic.spawn_departure()
+	if not traffic.remote:
+		tA -= dt; tD -= dt
+		var n := traffic.P.size() + center.C.size()
+		if tA < 0.0:
+			tA = randf_range(110.0, 170.0) * [1.6, 1.0, 0.65][Cfg.traffic] / Cfg.cfg().arr.size()
+			if n < [8, 12, 16][Cfg.traffic]:
+				center.spawn_arrival()
+		if tD < 0.0:
+			tD = randf_range(100.0, 150.0) * [1.6, 1.0, 0.65][Cfg.traffic] / Cfg.cfg().dep.size()
+			if n < [8, 12, 16][Cfg.traffic]:
+				traffic.spawn_departure()
 	traffic.step(dt)
+	center.step(dt)
+	if net and net.host and net.up:
+		t_snap += dt
+		if t_snap > 0.5:
+			t_snap = 0.0
+			net.publish("s", {p = traffic.snapshot(), c = center.snapshot(), sc = traffic.score, h = snappedf(hour, 0.01), w = weather, live = live_time})
 	drift += Vector2(0.0025, 0.001) * dt
 	sky_mat.set_shader_parameter("drift", drift)
 	if live_time and Engine.get_process_frames() % 600 == 0:
@@ -259,7 +315,7 @@ func _process(dt: float) -> void:
 	cam.position = world.tower_eye
 	if rain.visible:
 		rain.global_position = cam.global_position + Vector3(0, 40, 0) - cam.global_basis.z * 60.0
-	if tracking and not selected.is_empty() and traffic.P.has(selected):
+	if tracking and not selected.is_empty() and selected.has("ac") and traffic.P.has(selected):
 		var tgt: Vector3 = selected.ac.global_position + Vector3(0, 4, 0)
 		cam.look_at(tgt)
 		var e := cam.rotation
@@ -305,15 +361,72 @@ func _zoom(f: float) -> void:
 func _score() -> void:
 	hud.score_lbl.text = "Score %d" % traffic.score
 
+func _strips() -> void:
+	hud.strips(traffic.P, center.C)
+
 func _on_transmit(t: String) -> void:
 	hud.add_log("You", t)
-	var r := traffic.parse(t, selected)
+	if net and not net.host:
+		net.publish("c", {id = net.me, role = Cfg.position, text = t, sel = selected.get("cs", "")})
+		return
+	var r := _exec(t, selected, Cfg.position)
 	if r != "":
-		hud.add_log("TOWER", r)
+		hud.add_log("ATC", r)
 
-func _on_radio(cs: String, msg: String) -> void:
-	hud.add_log(cs, msg)
-	if not tts_ok:
+## run a transmission on the simulation (host / single player); routes to Center or Ground/Tower
+func _exec(t: String, sel: Dictionary, role: String) -> String:
+	var s := " " + t.to_lower() + " "
+	var hit := func(f: Dictionary) -> bool: return s.contains(f.cs.to_lower()) or s.contains(" " + f.num.to_lower() + " ")
+	for f in center.C:
+		if hit.call(f):
+			return center.parse(t, f, role)
+	for f in traffic.P:
+		if hit.call(f):
+			return traffic.parse(t, f, role)
+	if not sel.is_empty() and center.C.has(sel):
+		return center.parse(t, sel, role)
+	return traffic.parse(t, sel, role)
+
+func _find(cs: String) -> Dictionary:
+	for f in traffic.P + center.C:
+		if f.cs == cs:
+			return f
+	return {}
+
+func _on_remote_command(m: Dictionary) -> void:
+	var role := str(m.get("role", "tower"))
+	if not Cfg.ROLES.has(role):
+		return
+	var r := _exec(str(m.get("text", "")), _find(str(m.get("sel", ""))), role)
+	if r != "":
+		net.publish("r", {cs = "@" + str(m.id), msg = r, ctl = ""})
+
+func _on_state(m: Dictionary) -> void:
+	traffic.apply(m.get("p", []))
+	center.apply(m.get("c", []))
+	traffic.score = int(m.get("sc", 0)); _score()
+	var w := int(m.get("w", weather))
+	var h := float(m.get("h", hour))
+	if w != weather or absf(h - hour) > 0.05:
+		weather = w; hour = h; live_time = false
+		hud.weather.select(w)
+		_apply_conditions()
+
+func _peers() -> void:
+	if net == null:
+		return
+	if net.host:
+		traffic.humans = net.human_roles()
+	var names := [Cfg.net_name + " (" + Cfg.ROLE_NAMES[Cfg.position] + ")"]
+	for k in net.peers:
+		names.append("%s (%s)" % [net.peers[k].name, Cfg.ROLE_NAMES.get(net.peers[k].role, "?")])
+	hud.net_lbl.text = "Room %s · %s\n%s" % [Cfg.net_room, "host" if net.host else "guest", "\n".join(names)]
+
+func _on_radio(cs: String, msg: String, ctl := "", relay := true) -> void:
+	if net and net.host and relay:
+		net.publish("r", {cs = cs, msg = msg, ctl = ctl})
+	hud.add_log(Traffic.who(cs, ctl) if ctl != "" else cs, msg)
+	if not tts_ok or (ctl != "" and not Traffic.local(ctl)):
 		return
 	var voices := DisplayServer.tts_get_voices_for_language("en")
 	if voices.size() > 0:

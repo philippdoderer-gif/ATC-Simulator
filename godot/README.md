@@ -8,12 +8,23 @@ Simulation only – not for real navigation.
 2. In the project manager choose **Import** and pick `godot/project.godot`.
 3. Press **F5**.
 
-Main menu: choose the airport, your position (**Tower**, **Ground** or **Ground + Tower**) and the traffic level.
+Play in the browser: https://philippdoderer-gif.github.io/ATC-Simulator/3d/ (web build, Compatibility renderer).
+
+Main menu: choose the airport, your position (**Tower**, **Ground**, **Ground + Tower**, **Center (radar)** or **All positions**), the traffic level and single player or multiplayer.
 The position you do not work is handled by an AI controller; its radio calls are shown dimmed.
 
 Calls you can give:
 - Ground: `pushback approved`, `taxi to holding point`, `taxi to stand`, `hold position`, `continue taxi`
 - Tower: `cleared to land`, `line up and wait`, `cleared for takeoff`, `go around`
+- Center: `radar contact`, `turn left heading 250`, `descend 5000` / `climb flight level 110`, `speed 210`, `direct ROKIL`, `cleared ILS approach`, `contact tower`, `contact next sector`
+
+Center works a radar scope (range rings, extended centrelines, entry/exit fixes from the browser game, trails, data blocks,
+3 NM / 1000 ft separation alert). Arrivals enter at the published entry fixes, are vectored to the ILS and handed to Tower;
+departures are handed from Tower to Center after takeoff.
+
+Multiplayer: one player chooses "host new room" and shares the 5-letter room code, the others "join room" with a different
+position. It uses the same public MQTT brokers as the browser game (WebSocket), so no own server is needed; the host runs the
+simulation and the AI works every position nobody has taken.
 
 Controls: drag to look around, mouse wheel or pinch to zoom, select a flight strip, then use the buttons or type a call
 (e.g. `Lufthansa 456 cleared to land runway 26 right`). "Binoculars" follows the selected aircraft.
@@ -33,7 +44,11 @@ Controls: drag to look around, mouse wheel or pinch to zoom, select a flight str
 
 Quality: "High" enables SSAO, SSIL, SSR (rain), volumetric fog, TAA and 8k shadows; "Low" is meant for iPad/iPhone.
 
-## Exporting
+## Export
+
+Web: `export_presets.cfg` contains a "Web" preset (single-threaded, works on GitHub Pages without special headers):
+`godot --headless --path godot --export-release Web export/web/index.html`, then copy `export/web/*` to `/3d/` on `main`.
+ing
 Install the export templates (Editor → Manage Export Templates), then Project → Export:
 - **Windows / macOS / Linux**: full quality.
 - **iOS (iPad/iPhone)**: needs a Mac with Xcode; uses the Mobile renderer.

@@ -4,7 +4,7 @@ class_name Traffic
 extends Node3D
 
 signal changed
-signal radio(callsign: String, text: String)
+signal radio(callsign: String, text: String, ctl: String)
 signal scored(points: int)
 
 const GS := 0.0524           # tan(3 deg)
@@ -20,11 +20,14 @@ var night := 0.0
 var wet := false
 var rng := RandomNumberGenerator.new()
 var routes: Array = []       # [[dest, airline]]
-var me := "tower"            # tower | ground | both
+var humans := {}             # controller letters worked by people: "G", "T", "C"
+var remote := false          # multiplayer client: no simulation, only snapshots
+var center: Node = null      # Center simulation (radar), set by main
 
 func setup(w: World) -> void:
 	world = w
-	me = Cfg.position
+	for l in Cfg.ROLES[Cfg.position]:
+		humans[l] = true
 	rng.randomize()
 	for r in String(Cfg.cfg().routes).split(","):
 		var kv := r.split(":")
@@ -35,8 +38,13 @@ func setup(w: World) -> void:
 		stands.append({p = Vector2(s[0], s[1]), hdg = float(s[3]), name = str(s[2]), busy = false})
 	_parked()
 
+## worked by a person (not the AI)?
 func mine(ctl: String) -> bool:
-	return me == "both" or (me == "tower" and ctl == "T") or (me == "ground" and ctl == "G")
+	return humans.has(ctl)
+
+## is this controller letter on the local player's frequency?
+static func local(ctl: String) -> bool:
+	return Cfg.ROLES[Cfg.position].has(ctl)
 
 # ------------------------------------------------------------------ taxi network (OSM taxiway centrelines)
 func _graph() -> void:
@@ -99,7 +107,17 @@ func _parked() -> void:
 		world.parked.append(ac)
 
 # ------------------------------------------------------------------ spawning
-func _new(dep: bool) -> Dictionary:
+func _new(dep: bool, from: Dictionary = {}) -> Dictionary:
+	if not from.is_empty():
+		var al0: Array = Cfg.AIRLINES[from.al]
+		var ac0 := Aircraft.new()
+		add_child(ac0)
+		ac0.setup(al0[3], al0[4], from.wide)
+		var f0 := {ac = ac0, cs = from.cs, al = from.al, tel = from.tel, num = from.num, dep = false, rw = from.rw, typ = from.typ, other = from.other,
+			st = "", ctl = "T", clr = false, v = 0.0, d = 0.0, alt = 0.0, vs = 0.0, pitch = 0.0, path = PackedVector2Array(), s = 0.0,
+			pos = Vector2.ZERO, hdg = 0.0, wait = 0.0, timer = 0.0, airborne = 0.0, wide = from.wide, stand = null, held = false, ask = 0.0, nagged = false}
+		P.append(f0)
+		return f0
 	var rt: Array = routes[rng.randi() % routes.size()]
 	var al: Array = Cfg.AIRLINES[rt[1]]
 	var wide := rng.randf() < 0.22
@@ -115,18 +133,18 @@ func _new(dep: bool) -> Dictionary:
 	add_child(ac)
 	ac.setup(al[3], al[4], wide)
 	var list: Array = Cfg.cfg().dep if dep else Cfg.cfg().arr
-	var f := {ac = ac, cs = rt[1] + num, tel = al[0], num = num, dep = dep, rw = list[rng.randi() % list.size()],
+	var f := {ac = ac, cs = rt[1] + num, al = rt[1], tel = al[0], num = num, dep = dep, rw = list[rng.randi() % list.size()],
 		typ = typ, other = rt[0], st = "", ctl = "T", clr = false, v = 0.0, d = 0.0, alt = 0.0, vs = 0.0, pitch = 0.0,
 		path = PackedVector2Array(), s = 0.0, pos = Vector2.ZERO, hdg = 0.0, wait = 0.0, timer = 0.0, airborne = 0.0,
 		wide = wide, stand = null, held = false, ask = 0.0, nagged = false}
 	P.append(f)
 	return f
 
-func spawn_arrival(at_d := -9000.0, cleared := false) -> void:
-	if P.filter(func(o): return o.st == "final").size() >= 3:
+func spawn_arrival(at_d := -9000.0, cleared := false, from: Dictionary = {}) -> void:
+	if from.is_empty() and P.filter(func(o): return o.st == "final").size() >= 3:
 		return
-	var f := _new(false)
-	if P.any(func(o): return o != f and o.st == "final" and o.rw == f.rw and o.d < at_d + 3500.0):
+	var f := _new(false, from)
+	if from.is_empty() and P.any(func(o): return o != f and o.st == "final" and o.rw == f.rw and o.d < at_d + 3500.0):
 		_remove(f); return
 	f.st = "final"; f.d = at_d; f.v = 74.0; f.clr = cleared; f.ctl = "T"
 	f.alt = (400.0 - at_d) * GS
@@ -163,9 +181,10 @@ func _hold_point(rw: String) -> Vector2:
 	return Vector2(r.x + r.ux * 60.0 - r.uy * side, r.y + r.uy * 60.0 + r.ux * side)
 
 # ------------------------------------------------------------------ commands
-func command(f: Dictionary, c: String) -> String:
-	if not mine("T" if c in TOWER_CMDS else "G"):
-		return "(that instruction is for %s – you are working %s)" % ["Tower" if c in TOWER_CMDS else "Ground", me.capitalize()]
+func command(f: Dictionary, c: String, role := "") -> String:
+	var need := "T" if c in TOWER_CMDS else "G"
+	if not Cfg.ROLES[role if role != "" else Cfg.position].has(need):
+		return "(that instruction is for %s – not your position)" % ("Tower" if need == "T" else "Ground")
 	match c:
 		"land":
 			if f.st != "final":
@@ -286,6 +305,18 @@ func _ai(f: Dictionary, dt: float) -> void:
 
 # ------------------------------------------------------------------ simulation
 func step(dt: float) -> void:
+	if remote:
+		for f in P:
+			var k := clampf(dt * 3.0, 0.0, 1.0)
+			f.pos = f.pos.lerp(f.tp, k) if f.pos.distance_to(f.tp) < 400.0 else f.tp
+			f.alt = lerpf(f.alt, f.talt, k)
+			f.hdg = lerp_angle(f.hdg, f.thdg, k)
+			f.pitch = lerpf(f.pitch, f.tpitch, k)
+			f.ac.position = Kit.P(f.pos.x, f.pos.y, f.alt)
+			f.ac.rotation.y = f.hdg
+			f.ac.pitch = f.pitch
+			f.ac.tick(dt, night, wet, f.v, f.alt <= 0.05)
+		return
 	for f in P.duplicate():
 		_ai(f, dt)
 		if P.has(f):
@@ -372,7 +403,9 @@ func _step(f: Dictionary, dt: float) -> void:
 			if f.alt > 300.0:
 				f.ac.set_landing_lights(false)
 			_place_rwy(f)
-			if f.d > r.len + 7000.0:
+			if center and f.alt > 250.0:
+				scored.emit(100); center.add_departure(f); _remove(f)
+			elif f.d > r.len + 7000.0:
 				scored.emit(100); _remove(f)
 		"goaround":
 			f.timer += dt
@@ -384,7 +417,9 @@ func _step(f: Dictionary, dt: float) -> void:
 			if f.timer > 5.0:
 				f.ac.set_gear(false)
 			_place_rwy(f)
-			if f.d > r.len + 6000.0:
+			if center and f.alt > 400.0:
+				center.add_missed(f); _remove(f)
+			elif f.d > r.len + 6000.0:
 				_remove(f)
 		"pushback":
 			f.timer += dt
@@ -519,10 +554,14 @@ static func call_say(f: Dictionary) -> String:
 ## only messages on your frequency are spoken; the rest is shown dimmed
 func say(f: Dictionary, msg: String, ctl := "") -> void:
 	var c: String = ctl if ctl != "" else f.ctl
-	radio.emit(f.cs if mine(c) else "(%s) %s" % ["TWR" if c == "T" else "GND", f.cs], msg)
+	radio.emit(f.cs, msg, c)
+
+## log label: plain callsign on your frequency, dimmed "(TWR) DLH123" otherwise
+static func who(cs: String, ctl: String) -> String:
+	return cs if local(ctl) else "(%s) %s" % [{"T": "TWR", "G": "GND", "C": "RDR"}.get(ctl, ctl), cs]
 
 ## Parse a typed transmission such as "Lufthansa 456 cleared to land runway 26 right".
-func parse(raw: String, selected: Dictionary) -> String:
+func parse(raw: String, selected: Dictionary, role := "") -> String:
 	var s := " " + raw.to_lower().replace(".", " ").replace(",", " ").replace("-", " ") + " "
 	var words := {"zero": "0", "one": "1", "two": "2", "three": "3", "tree": "3", "four": "4", "five": "5", "fife": "5",
 		"six": "6", "seven": "7", "eight": "8", "nine": "9", "niner": "9"}
@@ -556,4 +595,41 @@ func parse(raw: String, selected: Dictionary) -> String:
 		if rw.length() >= 2 and world.RW.has(rw) and rw != f.rw:
 			say(f, "Confirm runway? We are for runway " + rwy_say(f.rw))
 			return ""
-	return command(f, c)
+	return command(f, c, role)
+
+# ------------------------------------------------------------------ multiplayer snapshots
+func snapshot() -> Array:
+	var out := []
+	for f in P:
+		out.append([f.cs, f.al, f.wide, f.typ, f.other, f.rw, f.st, f.ctl, f.clr, f.dep, snappedf(f.pos.x, 0.1), snappedf(f.pos.y, 0.1),
+			snappedf(f.alt, 0.01), snappedf(f.hdg, 0.001), snappedf(f.pitch, 0.01), snappedf(f.v, 0.1), f.ac.gear_down, f.ac.landing_lights, f.tel, f.num, f.held])
+	return out
+
+func apply(arr: Array) -> void:
+	var seen := {}
+	for a in arr:
+		var cs: String = a[0]
+		seen[cs] = true
+		var f: Dictionary = {}
+		for o in P:
+			if o.cs == cs:
+				f = o
+		if f.is_empty():
+			var al: Array = Cfg.AIRLINES.get(a[1], Cfg.AIRLINES.values()[0])
+			var ac := Aircraft.new()
+			add_child(ac)
+			ac.setup(al[3], al[4], a[2])
+			f = {ac = ac, cs = cs, al = a[1], wide = a[2], tel = a[18], num = a[19], pos = Vector2(a[10], a[11]), alt = float(a[12]), hdg = float(a[13]), pitch = 0.0, stand = null}
+			P.append(f)
+		f.typ = a[3]; f.other = a[4]; f.rw = a[5]; f.st = a[6]; f.ctl = a[7]; f.clr = a[8]; f.dep = a[9]
+		f.tp = Vector2(a[10], a[11]); f.talt = float(a[12]); f.thdg = float(a[13]); f.tpitch = float(a[14]); f.v = float(a[15]); f.held = a[20]
+		if f.ac.gear_down != bool(a[16]):
+			f.ac.set_gear(a[16])
+		if f.ac.landing_lights != bool(a[17]):
+			f.ac.set_landing_lights(a[17])
+		if f.st == "rollout" and not f.get("td", false):
+			f.td = true; f.ac.touchdown()
+	for f in P.duplicate():
+		if not seen.has(f.cs):
+			f.ac.queue_free(); P.erase(f)
+	changed.emit()
