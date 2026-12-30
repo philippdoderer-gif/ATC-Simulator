@@ -1,0 +1,17 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "",
+	"Category": "",
+	"Description": "ATC Simulator - tower, ground and radar controller at Munich, Frankfurt and London Heathrow",
+	"Modules": [
+		{
+			"Name": "ATCSim",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"AdditionalDependencies": ["Engine", "CesiumRuntime"]
+		}
+	],
+	"Plugins": [
+		{ "Name": "CesiumForUnreal", "Enabled": true }
+	]
+}

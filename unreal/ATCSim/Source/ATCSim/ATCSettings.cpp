@@ -1,0 +1,39 @@
+#include "ATCSettings.h"
+#include "Misc/ConfigCacheIni.h"
+
+static const TCHAR* GSection = TEXT("ATCSim");
+
+FATCSettings& FATCSettings::Get()
+{
+	static FATCSettings S;
+	static bool bLoaded = false;
+	if (!bLoaded)
+	{
+		bLoaded = true;
+		S.Load();
+	}
+	return S;
+}
+
+void FATCSettings::Load()
+{
+	if (!GConfig) return;
+	GConfig->GetString(GSection, TEXT("Airport"), Airport, GGameUserSettingsIni);
+	GConfig->GetString(GSection, TEXT("Position"), Position, GGameUserSettingsIni);
+	GConfig->GetInt(GSection, TEXT("Traffic"), Traffic, GGameUserSettingsIni);
+	GConfig->GetInt(GSection, TEXT("Quality"), Quality, GGameUserSettingsIni);
+	GConfig->GetString(GSection, TEXT("IonToken"), IonToken, GGameUserSettingsIni);
+	GConfig->GetString(GSection, TEXT("GoogleKey"), GoogleKey, GGameUserSettingsIni);
+}
+
+void FATCSettings::Save() const
+{
+	if (!GConfig) return;
+	GConfig->SetString(GSection, TEXT("Airport"), *Airport, GGameUserSettingsIni);
+	GConfig->SetString(GSection, TEXT("Position"), *Position, GGameUserSettingsIni);
+	GConfig->SetInt(GSection, TEXT("Traffic"), Traffic, GGameUserSettingsIni);
+	GConfig->SetInt(GSection, TEXT("Quality"), Quality, GGameUserSettingsIni);
+	GConfig->SetString(GSection, TEXT("IonToken"), *IonToken, GGameUserSettingsIni);
+	GConfig->SetString(GSection, TEXT("GoogleKey"), *GoogleKey, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+}
