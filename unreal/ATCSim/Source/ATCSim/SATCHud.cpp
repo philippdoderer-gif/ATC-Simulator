@@ -269,46 +269,82 @@ static FString StateName(const std::string& St)
 	return V ? *V : K;
 }
 
-void SATCHud::RebuildStrips()
+// text and colour of one strip, read live every frame (the rows themselves are only rebuilt when flights come or go)
+static bool StripInfo(const AATCWorld* W, const FString& Cs, FString& OutText, FLinearColor& OutColor)
 {
-	if (!Strips.IsValid() || !World.IsValid()) return;
-	Strips->ClearChildren();
-	TWeakObjectPtr<AATCWorld> W = World;
+	if (!W) return false;
 	const atc::Sim& S = W->Sim;
-	const FString Sel = W->Selected();
-	auto AddStrip = [&](const FString& Cs, const FString& Text, bool bDep, bool bYours)
-	{
-		FLinearColor C = bDep ? FLinearColor(1.f, 0.7f, 0.25f) : FLinearColor(0.45f, 0.68f, 1.f);
-		if (Cs == Sel) C = FLinearColor(0.3f, 1.f, 0.75f);
-		C.A = bYours ? 1.f : 0.55f;
-		Strips->AddSlot().AutoHeight().Padding(0, 2)
-		[
-			SNew(SButton)
-			.ContentPadding(FMargin(6, 3))
-			.OnClicked_Lambda([W, Cs]() { if (W.IsValid()) W->Select(Cs); return FReply::Handled(); })
-			[
-				SNew(STextBlock).Text(FText::FromString(Text)).Font(HudFont(9)).ColorAndOpacity(C)
-			]
-		];
-	};
+	const std::string Key = AtcToS(Cs);
+	bool bDep = false, bYours = false;
+	bool bFound = false;
 	for (auto& F : S.C)
 	{
+		if (F->cs != Key) continue;
 		const FString Lat = F->ils ? FString::Printf(TEXT("ILS %s"), *AtcToF(F->rw))
 			: (!F->dct.empty() ? TEXT("dct ") + AtcToF(F->dct) : (F->th >= 0 ? FString::Printf(TEXT("hdg %03d"), (int32)F->th) : FString()));
 		const FString Alt = F->alt >= 6000 ? FString::Printf(TEXT("FL%03d"), (int32)(F->alt / 100.0)) : FString::Printf(TEXT("%d ft"), (int32)F->alt);
 		const TCHAR* Trend = F->ta > F->alt + 50 ? TEXT("+") : (F->ta < F->alt - 50 ? TEXT("-") : TEXT("="));
-		const bool bYours = S.Local("C");
-		AddStrip(AtcToF(F->cs), FString::Printf(TEXT("%s %s  %s %s %s\n%s %s %d kt  %s%s%s"), F->dep ? TEXT("DEP") : TEXT("ARR"), *AtcToF(F->cs), *AtcToF(F->typ),
-			F->dep ? TEXT("to") : TEXT("from"), *AtcToF(F->other), *Alt, Trend, (int32)F->spd, *Lat, F->conflict ? TEXT("  CONFLICT") : TEXT(""), bYours ? TEXT("") : TEXT("  (RDR)")),
-			F->dep, bYours);
+		bYours = S.Local("C");
+		bDep = F->dep;
+		OutText = FString::Printf(TEXT("%s %s  %s %s %s\n%s %s %d kt  %s%s%s"), F->dep ? TEXT("DEP") : TEXT("ARR"), *AtcToF(F->cs), *AtcToF(F->typ),
+			F->dep ? TEXT("to") : TEXT("from"), *AtcToF(F->other), *Alt, Trend, (int32)F->spd, *Lat, F->conflict ? TEXT("  CONFLICT") : TEXT(""), bYours ? TEXT("") : TEXT("  (RDR)"));
+		bFound = true;
+		break;
 	}
-	for (auto& F : S.P)
+	if (!bFound)
+		for (auto& F : S.P)
+		{
+			if (F->cs != Key) continue;
+			bYours = S.Local(F->ctl);
+			bDep = F->dep;
+			OutText = FString::Printf(TEXT("%s %s  %s %s %s\nRWY %s  %s%s%s"), F->dep ? TEXT("DEP") : TEXT("ARR"), *AtcToF(F->cs), *AtcToF(F->typ),
+				F->dep ? TEXT("to") : TEXT("from"), *AtcToF(F->other), *AtcToF(F->rw), *StateName(F->st), F->clr ? TEXT("  CLR") : TEXT(""),
+				bYours ? TEXT("") : (F->ctl == "T" ? TEXT("  (TWR)") : TEXT("  (GND)")));
+			bFound = true;
+			break;
+		}
+	if (!bFound) return false;
+	OutColor = bDep ? FLinearColor(1.f, 0.7f, 0.25f) : FLinearColor(0.45f, 0.68f, 1.f);
+	if (Cs == W->Selected()) OutColor = FLinearColor(0.3f, 1.f, 0.75f);
+	OutColor.A = bYours ? 1.f : 0.55f;
+	return true;
+}
+
+void SATCHud::RebuildStrips()
+{
+	if (!Strips.IsValid() || !World.IsValid()) return;
+	TArray<FString> Keys;
+	for (auto& F : World->Sim.C) Keys.Add(AtcToF(F->cs));
+	for (auto& F : World->Sim.P) if (F->st != "parked") Keys.Add(AtcToF(F->cs));
+	if (Keys == StripKeys) return;
+	StripKeys = Keys;
+	Strips->ClearChildren();
+	TWeakObjectPtr<AATCWorld> W = World;
+	for (const FString& Cs : Keys)
 	{
-		if (F->st == "parked") continue;
-		const bool bYours = S.Local(F->ctl);
-		AddStrip(AtcToF(F->cs), FString::Printf(TEXT("%s %s  %s %s %s\nRWY %s  %s%s%s"), F->dep ? TEXT("DEP") : TEXT("ARR"), *AtcToF(F->cs), *AtcToF(F->typ),
-			F->dep ? TEXT("to") : TEXT("from"), *AtcToF(F->other), *AtcToF(F->rw), *StateName(F->st), F->clr ? TEXT("  CLR") : TEXT(""),
-			bYours ? TEXT("") : (F->ctl == "T" ? TEXT("  (TWR)") : TEXT("  (GND)"))), F->dep, bYours);
+		Strips->AddSlot().AutoHeight().Padding(0, 2)
+		[
+			SNew(SBox).MinDesiredHeight(38)
+			[
+				SNew(SButton)
+				.ContentPadding(FMargin(6, 3))
+				.OnClicked_Lambda([W, Cs]() { if (W.IsValid()) W->Select(Cs); return FReply::Handled(); })
+				[
+					SNew(STextBlock).Font(HudFont(9))
+					.Text_Lambda([W, Cs]()
+					{
+						FString T; FLinearColor C;
+						return StripInfo(W.Get(), Cs, T, C) ? FText::FromString(T) : FText::GetEmpty();
+					})
+					.ColorAndOpacity_Lambda([W, Cs]()
+					{
+						FString T; FLinearColor C = FLinearColor::White;
+						StripInfo(W.Get(), Cs, T, C);
+						return FSlateColor(C);
+					})
+				]
+			]
+		];
 	}
 }
 
@@ -334,9 +370,9 @@ void SATCHud::Tick(const FGeometry& Geo, const double Time, const float Dt)
 {
 	SCompoundWidget::Tick(Geo, Time, Dt);
 	if (!World.IsValid()) return;
-	// strips refresh on changes and twice a second (altitudes, speeds)
+	// strip rows follow flights coming and going; their text updates live
 	StripTimer += Dt;
-	if (World->StripSerial != SeenStrips || StripTimer > 0.5f)
+	if (World->StripSerial != SeenStrips || StripTimer > 1.f)
 	{
 		SeenStrips = World->StripSerial;
 		StripTimer = 0.f;

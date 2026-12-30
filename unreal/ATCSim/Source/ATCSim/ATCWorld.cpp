@@ -314,6 +314,7 @@ void AATCWorld::SetupEnvironment()
 		{
 			L->SetAtmosphereSunLight(true);
 			L->SetAtmosphereSunLightIndex(0);
+			L->ForwardShadingPriority = 1;   // the sun wins over the moon for fog and translucency
 			L->SetIntensity(10.f);
 			L->SetLightSourceAngle(0.53f);
 			L->SetCastShadows(true);
@@ -328,6 +329,7 @@ void AATCWorld::SetupEnvironment()
 		{
 			L->SetAtmosphereSunLight(true);
 			L->SetAtmosphereSunLightIndex(1);
+			L->ForwardShadingPriority = 0;
 			L->SetIntensity(0.f);
 			L->SetLightColor(FLinearColor(0.55f, 0.65f, 0.9f));
 			L->SetCastShadows(false);
@@ -410,7 +412,7 @@ void AATCWorld::ApplyConditions()
 		// moon roughly opposite the sun
 		FVector MoonDir = (-SunDir + U * 0.6f).GetSafeNormal();
 		Moon->SetActorRotation(FRotationMatrix::MakeFromX(-MoonDir).Rotator());
-		Moon->GetLightComponent()->SetIntensity(0.08f * Night * (1.f - Overcast));
+		Moon->GetLightComponent()->SetIntensity(0.4f * Night * (1.f - Overcast));
 	}
 	if (Clouds) Clouds->SetActorHiddenInGame(Weather == 0 || Weather == 4);
 	if (Fog)
@@ -422,7 +424,7 @@ void AATCWorld::ApplyConditions()
 	{
 		// keep night dark instead of letting auto exposure turn it into grey day
 		Post->Settings.bOverride_AutoExposureMinBrightness = true;
-		Post->Settings.AutoExposureMinBrightness = FMath::Lerp(-4.f, 1.5f, Night);
+		Post->Settings.AutoExposureMinBrightness = FMath::Lerp(-4.f, -1.5f, Night);
 		Post->Settings.bOverride_AutoExposureBias = true;
 		Post->Settings.AutoExposureBias = -0.3f * Overcast;
 	}

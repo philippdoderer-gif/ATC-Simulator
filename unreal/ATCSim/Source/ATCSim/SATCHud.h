@@ -37,4 +37,5 @@ private:
 	int32 SeenStrips = -1, SeenLog = -1;
 	FString ButtonsFor;
 	float StripTimer = 0.f;
+	TArray<FString> StripKeys;
 };
