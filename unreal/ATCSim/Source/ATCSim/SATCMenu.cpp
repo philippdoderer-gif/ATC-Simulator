@@ -78,7 +78,7 @@ void SATCMenu::Construct(const FArguments& InArgs)
 		if (S.Position == GPositions[i]) PosIdx = i;
 	}
 	for (const TCHAR* T : {TEXT("Light"), TEXT("Normal"), TEXT("Busy")}) TrafficOpts.Add(MakeShared<FString>(T));
-	for (const TCHAR* T : {TEXT("Epic (strong PC)"), TEXT("High"), TEXT("Medium (laptop)")}) QualityOpts.Add(MakeShared<FString>(T));
+	for (const TCHAR* T : {TEXT("Epic (strong PC)"), TEXT("High"), TEXT("Laptop (integrated graphics)")}) QualityOpts.Add(MakeShared<FString>(T));
 
 	ChildSlot
 	[

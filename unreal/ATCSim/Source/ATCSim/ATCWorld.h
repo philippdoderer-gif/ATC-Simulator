@@ -77,6 +77,7 @@ private:
 	void SetupTiles();
 	void SetupEnvironment();
 	void ApplyConditions();
+	void ApplyQuality();
 	void CalibrateGround();
 	void SyncAircraft(float Dt);
 	void UpdateRain(float Dt);

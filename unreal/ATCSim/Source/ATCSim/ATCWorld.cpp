@@ -121,6 +121,7 @@ void AATCWorld::StartGame()
 	Sim.OnChanged = [this]() { ++StripSerial; };
 	Sim.Load(AtcToS(S.Airport), AtcToS(Json), AtcToS(S.Position), S.Traffic, (unsigned)FDateTime::Now().GetTicks());
 
+	ApplyQuality();
 	SetupGeoreference();
 	SetupTiles();
 	for (const atc::ParkedAircraft& P : Sim.parked)
@@ -147,6 +148,33 @@ void AATCWorld::StartGame()
 	}
 	AddLog(TEXT("ATC"), FString::Printf(TEXT("%s %s - %s. Select a strip, then use the buttons or type a call."), *AtcToF(Ap->icao),
 		*S.Position, *AtcToF(Ap->name)));
+}
+
+// ------------------------------------------------------------------ graphics presets
+void AATCWorld::ApplyQuality()
+{
+	const int32 Q = FATCSettings::Get().Quality;
+	TArray<FString> Cmds;
+	if (Q == 0)
+	{
+		Cmds = {TEXT("sg.ViewDistanceQuality 3"), TEXT("sg.ShadowQuality 3"), TEXT("sg.GlobalIlluminationQuality 3"), TEXT("sg.ReflectionQuality 3"),
+			TEXT("sg.PostProcessQuality 3"), TEXT("sg.EffectsQuality 3"), TEXT("r.DynamicGlobalIlluminationMethod 1"), TEXT("r.ReflectionMethod 1"),
+			TEXT("r.VolumetricFog 1"), TEXT("r.ScreenPercentage 100")};
+	}
+	else if (Q == 1)
+	{
+		Cmds = {TEXT("sg.ViewDistanceQuality 2"), TEXT("sg.ShadowQuality 2"), TEXT("sg.GlobalIlluminationQuality 2"), TEXT("sg.ReflectionQuality 2"),
+			TEXT("sg.PostProcessQuality 2"), TEXT("sg.EffectsQuality 2"), TEXT("r.DynamicGlobalIlluminationMethod 1"), TEXT("r.ReflectionMethod 1"),
+			TEXT("r.VolumetricFog 1"), TEXT("r.ScreenPercentage 85")};
+	}
+	else
+	{
+		// laptop / integrated graphics: no Lumen (sky light only), screen-space reflections, rendered at 67 % and upscaled by TSR
+		Cmds = {TEXT("sg.ViewDistanceQuality 1"), TEXT("sg.ShadowQuality 1"), TEXT("sg.GlobalIlluminationQuality 1"), TEXT("sg.ReflectionQuality 1"),
+			TEXT("sg.PostProcessQuality 1"), TEXT("sg.EffectsQuality 1"), TEXT("r.DynamicGlobalIlluminationMethod 0"), TEXT("r.ReflectionMethod 2"),
+			TEXT("r.VolumetricFog 0"), TEXT("r.ScreenPercentage 67"), TEXT("r.VolumetricCloud.SampleMinCount 1"), TEXT("t.MaxFPS 60")};
+	}
+	for (const FString& C : Cmds) GEngine->Exec(GetWorld(), *C);
 }
 
 // ------------------------------------------------------------------ geography

@@ -1,5 +1,6 @@
 #include "ATCSettings.h"
 #include "Misc/ConfigCacheIni.h"
+#include "HAL/PlatformMisc.h"
 
 static const TCHAR* GSection = TEXT("ATCSim");
 
@@ -21,7 +22,13 @@ void FATCSettings::Load()
 	GConfig->GetString(GSection, TEXT("Airport"), Airport, GGameUserSettingsIni);
 	GConfig->GetString(GSection, TEXT("Position"), Position, GGameUserSettingsIni);
 	GConfig->GetInt(GSection, TEXT("Traffic"), Traffic, GGameUserSettingsIni);
-	GConfig->GetInt(GSection, TEXT("Quality"), Quality, GGameUserSettingsIni);
+	if (!GConfig->GetInt(GSection, TEXT("Quality"), Quality, GGameUserSettingsIni))
+	{
+		// first start: integrated graphics get the light laptop preset
+		const FString Gpu = FPlatformMisc::GetPrimaryGPUBrand();
+		const bool bIntegrated = Gpu.Contains(TEXT("Intel")) && !Gpu.Contains(TEXT("Arc"));
+		Quality = bIntegrated ? 2 : 0;
+	}
 	GConfig->GetString(GSection, TEXT("IonToken"), IonToken, GGameUserSettingsIni);
 	GConfig->GetString(GSection, TEXT("GoogleKey"), GoogleKey, GGameUserSettingsIni);
 }
