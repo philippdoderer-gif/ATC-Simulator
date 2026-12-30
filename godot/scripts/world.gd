@@ -15,15 +15,32 @@ var flood_lights: Array[SpotLight3D] = []
 var flood_heads: StandardMaterial3D
 var parked: Array[Node3D] = []
 
+var center := Vector2.ZERO
+var field := Rect2()     # centre of the terminal area (map)
+
 func build(data: Dictionary, quality_high: bool) -> void:
 	D = data
+	var c: Dictionary = Cfg.cfg()
+	tower_eye = Kit.P(c.tower.x, c.tower.y, c.eye)
+	var n := 0
+	for p in D.tm:
+		for i in range(0, p.size() - 1, 2):
+			center += Vector2(p[i], p[i + 1]); n += 1
+	center /= maxf(n, 1)
 	for r in D.rw:
 		var a: Array = r.a; var b: Array = r.b
 		var l := Vector2(a[0] - b[0], a[1] - b[1]).length()
 		RW[r.n2] = {x = b[0], y = b[1], ux = (a[0] - b[0]) / l, uy = (a[1] - b[1]) / l, len = l, w = r.w, name = r.n2}
 		RW[r.n1] = {x = a[0], y = a[1], ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l, len = l, w = r.w, name = r.n1}
+	for name in RW:
+		var r: Dictionary = RW[name]
+		# +1 if the terminals lie on the left-hand perpendicular (-uy, ux)
+		r.tside = signf((center.x - r.x) * -r.uy + (center.y - r.y) * r.ux)
 	_countryside(quality_high)
-	_alps()
+	match c.hills:
+		"alps": _mountains(125.0, 262.0, 68000.0, 118000.0, 2900.0, 450.0, 2050.0)
+		"taunus": _mountains(282.0, 350.0, 18000.0, 42000.0, 650.0, 220.0, 5000.0)
+		_: _mountains(290.0, 340.0, 30000.0, 55000.0, 180.0, 60.0, 9000.0)
 	_surfaces()
 	_markings()
 	_lights()
@@ -34,6 +51,15 @@ func build(data: Dictionary, quality_high: bool) -> void:
 # ---------------------------------------------------------------- countryside
 func _countryside(hq: bool) -> void:
 	ground_mat = Kit.shader_mat("res://shaders/ground.gdshader")
+	var bb := Rect2(center, Vector2.ZERO)
+	for p in D.ap:
+		for i in range(0, p.size() - 1, 2):
+			bb = bb.expand(Vector2(p[i], p[i + 1]))
+	for r in D.rw:
+		bb = bb.expand(Vector2(r.a[0], r.a[1])).expand(Vector2(r.b[0], r.b[1]))
+	bb = bb.grow(350.0)
+	field = bb
+	ground_mat.set_shader_parameter("airfield", Vector4(bb.position.x, bb.end.x, bb.position.y, bb.end.y))
 	mats_wet.append(ground_mat)
 	var g := PlaneMesh.new()
 	g.size = Vector2(160000, 160000)
@@ -69,7 +95,7 @@ func _countryside(hq: bool) -> void:
 	for c in clusters:
 		var cx := rng.randf_range(-26000, 26000)
 		var cy := rng.randf_range(-20000, 20000)
-		if absf(cx) < 4700 and absf(cy) < 2500:
+		if field.grow(300.0).has_point(Vector2(cx, cy)):
 			continue
 		var big := rng.randf() < 0.15
 		var rx := rng.randf_range(250, 1400) if big else rng.randf_range(70, 420)
@@ -104,7 +130,7 @@ func _countryside(hq: bool) -> void:
 	# tree lines along field edges near the airport
 	for k in 900:
 		var x := rng.randf_range(-9000, 9000); var y := rng.randf_range(-6000, 6000)
-		if absf(x) < 4500 and absf(y) < 2350:
+		if field.grow(150.0).has_point(Vector2(x, y)):
 			continue
 		for j in 8:
 			xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.6, 1.1)), Kit.P(x + j * 9.0, y + rng.randf_range(-2, 2), -0.4)))
@@ -127,6 +153,8 @@ func _countryside(hq: bool) -> void:
 	var hk := Kit.new()
 	var rk := Kit.new()
 	for t in towns:
+		if field.grow(t[2] + 400.0).has_point(Vector2(t[0], t[1])):
+			continue
 		var n := int(t[2] * t[2] / 9000.0)
 		for k in n:
 			var a := rng.randf() * TAU; var rr: float = sqrt(rng.randf()) * t[2]
@@ -148,8 +176,8 @@ func _countryside(hq: bool) -> void:
 	Kit.mi(self, hk.mesh(), houses)
 	Kit.mi(self, rk.mesh(), Kit.std(Color(0.55, 0.25, 0.17), 0.8))
 
-# ---------------------------------------------------------------- Alps (south, 70-115 km, with earth curvature)
-func _alps() -> void:
+# ---------------------------------------------------------------- mountains/hills band (bearing range, distance range), with earth curvature
+func _mountains(b0: float, b1: float, r0: float, r1: float, peak: float, base_h: float, snow: float) -> void:
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
@@ -160,8 +188,8 @@ func _alps() -> void:
 	warp.frequency = 0.00003
 	var AZ := 520
 	var RN := 46
-	var az0 := deg_to_rad(125.0); var az1 := deg_to_rad(262.0)   # compass bearing range (SE .. W)
-	var r0 := 68000.0; var r1 := 118000.0
+	var az0 := deg_to_rad(b0); var az1 := deg_to_rad(b1)
+	noise.frequency = 0.00011 * clampf(90000.0 / r1, 1.0, 3.0)
 	var pts := []
 	var hs := []
 	for i in RN + 1:
@@ -170,12 +198,12 @@ func _alps() -> void:
 		for j in AZ + 1:
 			var az := lerpf(az0, az1, float(j) / AZ)
 			var x := sin(az) * r; var y := cos(az) * r
-			var band := smoothstep(r0, r0 + 14000.0, r) * (1.0 - smoothstep(r1 - 12000.0, r1, r))
-			# higher main ridge in the middle, Zugspitze-ish massif to the south-west
-			var main := 0.55 + 0.45 * smoothstep(80000.0, 95000.0, r)
+			var depth := r1 - r0
+			var band := smoothstep(r0, r0 + depth * 0.28, r) * (1.0 - smoothstep(r1 - depth * 0.24, r1, r))
+			var main := 0.55 + 0.45 * smoothstep(r0 + depth * 0.24, r0 + depth * 0.54, r)
 			var edge := smoothstep(0.0, 0.08, float(j) / AZ) * smoothstep(1.0, 0.9, float(j) / AZ)
-			var hgt := (noise.get_noise_2d(x, y) * 0.5 + 0.5) * 2900.0 * band * main * edge + 450.0 * band * edge
-			hgt += warp.get_noise_2d(x, y) * 300.0 * band
+			var hgt := (noise.get_noise_2d(x, y) * 0.5 + 0.5) * peak * band * main * edge + base_h * band * edge
+			hgt += warp.get_noise_2d(x, y) * peak * 0.1 * band
 			hgt = maxf(hgt, 0.0)
 			var drop := r * r / (2.0 * 6371000.0) * 0.87    # curvature minus refraction
 			row.append(Vector3(x, hgt - drop, -y))
@@ -185,7 +213,7 @@ func _alps() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in RN + 1:
 		for j in AZ + 1:
-			st.set_color(Color(hs[i][j] / 3000.0, 0, 0))
+			st.set_color(Color(hs[i][j] / maxf(peak + base_h, 300.0), 0, 0))
 			st.add_vertex(pts[i][j])
 	for i in RN:
 		for j in AZ:
@@ -208,6 +236,8 @@ func _alps() -> void:
 		m = ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	alps_mat = Kit.shader_mat("res://shaders/alps.gdshader")
+	alps_mat.set_shader_parameter("snow_line", snow)
+	alps_mat.set_shader_parameter("height_scale", maxf(peak + base_h, 300.0))
 	alps = Kit.mi(self, m, alps_mat, false)
 	alps.extra_cull_margin = 4000
 

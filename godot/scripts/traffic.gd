@@ -1,5 +1,5 @@
-## Tower traffic: arrivals and departures with simple but physical flight/ground dynamics,
-## A* taxi routing over the real taxiway network, tower commands and radio.
+## Ground + tower traffic: arrivals and departures with physical flight/ground dynamics, A* taxi routing over the
+## real taxiway network, clearances for Ground and Tower, AI controllers for the position you are not working.
 class_name Traffic
 extends Node3D
 
@@ -7,46 +7,44 @@ signal changed
 signal radio(callsign: String, text: String)
 signal scored(points: int)
 
-const AIRLINES := [
-	["DLH", "Lufthansa", Color(0.04, 0.10, 0.30), {engine = Color(0.04, 0.10, 0.30)}],
-	["EWG", "Eurowings", Color(0.50, 0.07, 0.30), {}],
-	["BAW", "Speedbird", Color(0.10, 0.17, 0.42), {belly = 1.0}],
-	["AUA", "Austrian", Color(0.78, 0.06, 0.13), {}],
-	["SWR", "Swiss", Color(0.83, 0.10, 0.10), {}],
-	["KLM", "KLM", Color(0.0, 0.55, 0.85), {top = 1.0, engine = Color(0.0, 0.55, 0.85)}],
-	["DLH", "Lufthansa", Color(0.04, 0.10, 0.30), {engine = Color(0.04, 0.10, 0.30)}],
-	["CFG", "Condor", Color(0.95, 0.70, 0.10), {}],
-]
-const ARR_RWY := "26R"
-const DEP_RWY := "26L"
 const GS := 0.0524           # tan(3 deg)
+const TOWER_CMDS := ["land", "lineup", "takeoff", "go"]
+const GROUND_CMDS := ["push", "taxi", "stand", "hold", "cont"]
 
 var world: World
 var astar := AStar2D.new()
-var node_pos := {}           # id -> Vector2
 var stands: Array = []       # [{p: Vector2, hdg: float, name: String, busy: bool}]
 var P: Array = []            # active flights (Dictionary)
 var score := 0
 var night := 0.0
 var wet := false
 var rng := RandomNumberGenerator.new()
+var routes: Array = []       # [[dest, airline]]
+var me := "tower"            # tower | ground | both
 
 func setup(w: World) -> void:
 	world = w
+	me = Cfg.position
 	rng.randomize()
+	for r in String(Cfg.cfg().routes).split(","):
+		var kv := r.split(":")
+		if Cfg.AIRLINES.has(kv[1]):
+			routes.append([kv[0], kv[1]])
 	_graph()
 	for s in w.D.st:
 		stands.append({p = Vector2(s[0], s[1]), hdg = float(s[3]), name = str(s[2]), busy = false})
 	_parked()
 
+func mine(ctl: String) -> bool:
+	return me == "both" or (me == "tower" and ctl == "T") or (me == "ground" and ctl == "G")
+
 # ------------------------------------------------------------------ taxi network (OSM taxiway centrelines)
 func _graph() -> void:
 	var ids := {}
 	var nxt := 0
-	var key := func(x: float, y: float) -> Vector2i: return Vector2i(roundi(x), roundi(y))
 	var adj := {}
 	for t in world.D.tp:
-		var a: Vector2i = key.call(t[0], t[1]); var b: Vector2i = key.call(t[2], t[3])
+		var a := Vector2i(roundi(t[0]), roundi(t[1])); var b := Vector2i(roundi(t[2]), roundi(t[3]))
 		if a == b:
 			continue
 		for k in [a, b]:
@@ -54,7 +52,6 @@ func _graph() -> void:
 				ids[k] = nxt; nxt += 1
 				adj[k] = []
 		adj[a].append(b); adj[b].append(a)
-	# keep the largest connected component only
 	var seen := {}
 	var best := []
 	for start in adj:
@@ -71,16 +68,13 @@ func _graph() -> void:
 			best = comp
 	for k in best:
 		astar.add_point(ids[k], Vector2(k))
-		node_pos[ids[k]] = Vector2(k)
 	for k in best:
 		for nb in adj[k]:
 			if not astar.are_points_connected(ids[k], ids[nb]):
 				astar.connect_points(ids[k], ids[nb])
 
 func route(from: Vector2, to: Vector2) -> PackedVector2Array:
-	var a := astar.get_closest_point(from)
-	var b := astar.get_closest_point(to)
-	var path := astar.get_point_path(a, b)
+	var path := astar.get_point_path(astar.get_closest_point(from), astar.get_closest_point(to))
 	var out := PackedVector2Array([from])
 	out.append_array(path)
 	out.append(to)
@@ -91,50 +85,57 @@ func _parked() -> void:
 	var i := 0
 	for s in stands:
 		i += 1
-		if i % 3 != 0:
+		if i % 3 != 0 or routes.is_empty():
 			continue
-		var a: Array = AIRLINES[i % AIRLINES.size()]
+		var al: Array = Cfg.AIRLINES[routes[i % routes.size()][1]]
 		var ac := Aircraft.new()
 		add_child(ac)
-		ac.setup(a[2], a[3], i % 7 == 0)
+		ac.setup(al[3], al[4], i % 6 == 0)
 		ac.position = Kit.P(s.p.x, s.p.y)
 		ac.rotation.y = deg_to_rad(90.0 - s.hdg)
 		for b in ac.beacon:
 			b.visible = false
-		ac.set_process(false)
 		s.busy = true
 		world.parked.append(ac)
 
 # ------------------------------------------------------------------ spawning
 func _new(dep: bool) -> Dictionary:
-	var a: Array = AIRLINES[rng.randi() % AIRLINES.size()]
+	var rt: Array = routes[rng.randi() % routes.size()]
+	var al: Array = Cfg.AIRLINES[rt[1]]
+	var wide := rng.randf() < 0.22
+	var types: PackedStringArray = String(al[2] if wide else al[1]).split(",")
+	var typ: String = types[rng.randi() % types.size()]
+	wide = Cfg.WIDE.has(typ)
 	var num := ""
 	while true:
-		num = str(rng.randi_range(100, 999))
+		num = str(rng.randi_range(100, 999)) if rng.randf() < 0.7 else str(rng.randi_range(10, 99)) + "ABCDEFGHJKLMNPQRTUVWXYZ"[rng.randi() % 23]
 		if not P.any(func(o): return o.num == num):
 			break
-	var wide := rng.randf() < 0.2
 	var ac := Aircraft.new()
 	add_child(ac)
-	ac.setup(a[2], a[3], wide)
-	var f := {ac = ac, cs = a[0] + num, tel = a[1], num = num, dep = dep, rw = DEP_RWY if dep else ARR_RWY,
-		st = "", clr = false, v = 0.0, d = 0.0, alt = 0.0, vs = 0.0, pitch = 0.0, path = PackedVector2Array(), s = 0.0,
-		pos = Vector2.ZERO, hdg = 0.0, wait = 0.0, timer = 0.0, airborne = 0.0, wide = wide, stand = null, called = false}
+	ac.setup(al[3], al[4], wide)
+	var list: Array = Cfg.cfg().dep if dep else Cfg.cfg().arr
+	var f := {ac = ac, cs = rt[1] + num, tel = al[0], num = num, dep = dep, rw = list[rng.randi() % list.size()],
+		typ = typ, other = rt[0], st = "", ctl = "T", clr = false, v = 0.0, d = 0.0, alt = 0.0, vs = 0.0, pitch = 0.0,
+		path = PackedVector2Array(), s = 0.0, pos = Vector2.ZERO, hdg = 0.0, wait = 0.0, timer = 0.0, airborne = 0.0,
+		wide = wide, stand = null, held = false, ask = 0.0, nagged = false}
 	P.append(f)
 	return f
 
 func spawn_arrival(at_d := -9000.0, cleared := false) -> void:
-	if P.filter(func(o): return o.st == "final").size() >= 2:
+	if P.filter(func(o): return o.st == "final").size() >= 3:
 		return
 	var f := _new(false)
-	f.st = "final"; f.d = at_d; f.v = 74.0; f.clr = cleared
+	if P.any(func(o): return o != f and o.st == "final" and o.rw == f.rw and o.d < at_d + 3500.0):
+		_remove(f); return
+	f.st = "final"; f.d = at_d; f.v = 74.0; f.clr = cleared; f.ctl = "T"
 	f.alt = (400.0 - at_d) * GS
 	f.ac.set_landing_lights(true)
-	_place_rwy(f, 0.0)
-	say(f, "Munich Tower, %s, established ILS runway %s" % [f.tel + " " + spell(f.num), rwy_say(f.rw)])
+	_place_rwy(f)
+	say(f, "%s Tower, %s, established ILS runway %s" % [Cfg.cfg().name, call_say(f), rwy_say(f.rw)], "T")
 	changed.emit()
 
-func spawn_departure(start_taxiing := false) -> void:
+func spawn_departure(at_hold := false) -> void:
 	var free := stands.filter(func(s): return not s.busy)
 	if free.is_empty():
 		return
@@ -142,59 +143,96 @@ func spawn_departure(start_taxiing := false) -> void:
 	var f := _new(true)
 	f.stand = s; s.busy = true
 	f.pos = s.p; f.hdg = deg_to_rad(90.0 - s.hdg)
-	f.st = "pushback"; f.timer = 0.0
-	if start_taxiing:
-		_start_taxi_out(f)
+	f.ctl = "G"
+	if at_hold:
+		s.busy = false
+		f.pos = _hold_point(f.rw)
+		var r: Dictionary = world.RW[f.rw]
+		f.hdg = atan2(-r.ux * r.tside, r.uy * r.tside)
+		f.st = "hold"; f.ctl = "T"
+		say(f, "%s Tower, %s, holding short runway %s, ready for departure" % [Cfg.cfg().name, call_say(f), rwy_say(f.rw)], "T")
+	else:
+		f.st = "ready_push"
+		say(f, "%s Ground, %s, stand %s, request pushback" % [Cfg.cfg().name, call_say(f), s.name], "G")
 	_place_ground(f)
 	changed.emit()
 
 func _hold_point(rw: String) -> Vector2:
 	var r: Dictionary = world.RW[rw]
-	var side := -95.0 if rw == "26L" else 95.0
+	var side: float = 95.0 * r.tside
 	return Vector2(r.x + r.ux * 60.0 - r.uy * side, r.y + r.uy * 60.0 + r.ux * side)
 
-func _start_taxi_out(f: Dictionary) -> void:
-	f.st = "taxi_out"
-	f.path = route(f.pos, _hold_point(f.rw))
-	f.s = 0.0
-	if f.stand:
-		f.stand.busy = false
-
 # ------------------------------------------------------------------ commands
-func command(f: Dictionary, c: String) -> void:
+func command(f: Dictionary, c: String) -> String:
+	if not mine("T" if c in TOWER_CMDS else "G"):
+		return "(that instruction is for %s – you are working %s)" % ["Tower" if c in TOWER_CMDS else "Ground", me.capitalize()]
 	match c:
 		"land":
 			if f.st != "final":
-				return say(f, "Unable, we are not on final")
+				say(f, "Unable, we are not on final"); return ""
 			f.clr = true
 			say(f, "Cleared to land runway " + rwy_say(f.rw))
 		"lineup":
 			if f.st != "hold":
-				return say(f, "Unable, not at the holding point" if f.st == "taxi_out" else "Unable")
+				say(f, "Unable, not at the holding point"); return ""
 			if runway_busy(f.rw, f):
 				scored.emit(-50)
 			_begin_lineup(f)
 			say(f, "Lining up and waiting runway " + rwy_say(f.rw))
 		"takeoff":
 			if not f.st in ["hold", "lineup", "lined"]:
-				return say(f, "Unable")
-			var arr := P.any(func(o): return o.st == "final" and o.rw == f.rw and o.d > -1500.0)
-			if runway_busy(f.rw, f) or arr:
+				say(f, "Unable"); return ""
+			if runway_busy(f.rw, f) or _arrival_close(f.rw):
 				scored.emit(-50)
-				return say(f, "Negative, runway is not clear")
+				say(f, "Negative, runway is not clear"); return ""
 			f.clr = true
 			if f.st == "hold":
 				_begin_lineup(f)
 			say(f, "Cleared for takeoff runway " + rwy_say(f.rw))
 		"go":
 			if f.st != "final":
-				return say(f, "Unable")
-			_go_around(f)
+				say(f, "Unable"); return ""
+			f.st = "goaround"; f.timer = 0.0
 			say(f, "Going around")
+		"push":
+			if f.st != "ready_push":
+				say(f, "Unable"); return ""
+			f.st = "pushback"; f.timer = 0.0; f.ask = 0.0
+			_ground_points(f)
+			say(f, "Pushback approved")
+		"taxi":
+			if f.st != "ready_taxi":
+				say(f, "Unable, we are not ready to taxi" if f.st != "ready_push" else "We need pushback first"); return ""
+			_start_taxi_out(f)
+			_ground_points(f)
+			say(f, "Taxi to holding point runway %s" % rwy_say(f.rw))
+		"stand":
+			if f.st != "vacated":
+				say(f, "Unable"); return ""
+			_start_taxi_in(f)
+			_ground_points(f)
+			say(f, "Taxi to stand " + f.stand.name)
+		"hold":
+			if not f.st in ["taxi_in", "taxi_out", "vacate"]:
+				say(f, "Unable"); return ""
+			f.held = true
+			say(f, "Holding position")
+		"cont":
+			if not f.held:
+				say(f, "Unable"); return ""
+			f.held = false
+			say(f, "Continuing taxi")
 	changed.emit()
+	return ""
 
-func runway_busy(rw: String, me: Dictionary) -> bool:
-	return P.any(func(o): return o != me and o.rw == rw and o.st in ["lineup", "lined", "takeoff", "rollout"])
+func _ground_points(f: Dictionary) -> void:
+	scored.emit(20 if f.ask < 30.0 else 5)
+
+func runway_busy(rw: String, me_f: Dictionary) -> bool:
+	return P.any(func(o): return o != me_f and o.rw == rw and o.st in ["lineup", "lined", "takeoff", "rollout"])
+
+func _arrival_close(rw: String) -> bool:
+	return P.any(func(o): return o.st == "final" and o.rw == rw and o.d > -2200.0)
 
 func _begin_lineup(f: Dictionary) -> void:
 	var r: Dictionary = world.RW[f.rw]
@@ -207,14 +245,52 @@ func _begin_lineup(f: Dictionary) -> void:
 		pts.append(p0.lerp(c, t).lerp(c.lerp(e, t), t))
 	f.path = pts; f.s = 0.0; f.st = "lineup"
 
-func _go_around(f: Dictionary) -> void:
-	f.st = "goaround"; f.timer = 0.0
+func _start_taxi_out(f: Dictionary) -> void:
+	f.st = "taxi_out"
+	f.path = route(f.pos, _hold_point(f.rw))
+	f.s = 0.0
+	f.ask = 0.0
+	if f.stand:
+		f.stand.busy = false
+		f.stand = null
+
+func _start_taxi_in(f: Dictionary) -> void:
+	var s: Dictionary = f.stand
+	var hd := deg_to_rad(90.0 - s.hdg)
+	var behind: Vector2 = s.p - Vector2(cos(hd), sin(hd)) * 45.0
+	f.path = route(f.pos, behind); f.path.append(s.p); f.s = 0.0
+	f.st = "taxi_in"; f.ask = 0.0
+
+# ------------------------------------------------------------------ AI controllers (for the position you are not working)
+func _ai(f: Dictionary, dt: float) -> void:
+	f.ask += dt
+	if f.ask > 60.0 and not f.nagged and mine(f.ctl) and f.st in ["ready_push", "ready_taxi", "vacated", "hold"]:
+		f.nagged = true
+		scored.emit(-25)
+		say(f, "%s, still waiting for your instructions" % f.cs)
+	if mine(f.ctl):
+		return
+	match f.st:
+		"ready_push":
+			if f.ask > 4.0: f.st = "pushback"; f.timer = 0.0; f.ask = 0.0; changed.emit()
+		"ready_taxi":
+			if f.ask > 3.0: _start_taxi_out(f); changed.emit()
+		"vacated":
+			if f.ask > 3.0: _start_taxi_in(f); changed.emit()
+		"final":
+			if not f.clr and f.d > -6500.0 and not runway_busy(f.rw, f):
+				f.clr = true; changed.emit()
+		"hold":
+			if f.ask > 5.0 and not runway_busy(f.rw, f) and not _arrival_close(f.rw) and not P.any(func(o): return o != f and o.rw == f.rw and o.st == "final" and o.d > -3200.0):
+				f.clr = true; _begin_lineup(f); changed.emit()
 
 # ------------------------------------------------------------------ simulation
 func step(dt: float) -> void:
 	for f in P.duplicate():
-		_step(f, dt)
-		f.ac.tick(dt, night, wet, f.v, f.alt <= 0.05)
+		_ai(f, dt)
+		if P.has(f):
+			_step(f, dt)
+			f.ac.tick(dt, night, wet, f.v, f.alt <= 0.05)
 
 func _step(f: Dictionary, dt: float) -> void:
 	var r: Dictionary = world.RW[f.rw]
@@ -224,9 +300,9 @@ func _step(f: Dictionary, dt: float) -> void:
 			f.v = move_toward(f.v, target_v, 0.6 * dt)
 			f.d += f.v * dt
 			if not f.clr and f.d > -1200.0:
-				_go_around(f); say(f, "No landing clearance, going around"); scored.emit(-25); return
+				f.st = "goaround"; f.timer = 0.0; say(f, "No landing clearance, going around"); scored.emit(-25); return
 			if f.d > -900.0 and runway_busy(f.rw, f):
-				_go_around(f); say(f, "Runway occupied, going around"); scored.emit(-50); return
+				f.st = "goaround"; f.timer = 0.0; say(f, "Runway occupied, going around"); scored.emit(-50); return
 			var gs_alt: float = (400.0 - f.d) * GS
 			var vs: float
 			if f.alt > 14.0:
@@ -239,44 +315,40 @@ func _step(f: Dictionary, dt: float) -> void:
 			f.alt = maxf(f.alt + vs * dt, 0.0)
 			if f.alt <= 0.0:
 				f.st = "rollout"; f.ac.touchdown(); scored.emit(100); changed.emit()
-			_place_rwy(f, 0.0)
+			_place_rwy(f)
 		"rollout":
-			f.pitch = move_toward(f.pitch, 0.0, 1.4 * dt)       # derotation, nose gear down
+			f.pitch = move_toward(f.pitch, 0.0, 1.4 * dt)
 			var decel := 2.6 if f.v > 30.0 else 1.4
 			f.v = maxf(f.v - decel * dt, 14.0)
 			f.d += f.v * dt
-			_place_rwy(f, 0.0)
+			_place_rwy(f)
 			if f.v <= 14.0:
 				_vacate(f)
 		"vacate", "taxi_in", "taxi_out", "lineup":
 			var spd := 14.0 if f.st == "vacate" else (6.0 if f.st == "lineup" else 11.0)
-			if f.st != "lineup" and _blocked(f):
-				f.wait += dt
-				if f.wait < 15.0:
-					f.v = move_toward(f.v, 0.0, 3.0 * dt)
-					_place_ground(f)
-					return
-			else:
-				f.wait = 0.0
-			var turn := _turniness(f)
-			f.v = move_toward(f.v, spd * lerpf(1.0, 0.45, turn), 2.0 * dt)
+			if f.held or (f.st != "lineup" and _blocked(f)):
+				f.v = move_toward(f.v, 0.0, 3.0 * dt)
+				_place_ground(f)
+				return
+			f.v = move_toward(f.v, spd * lerpf(1.0, 0.45, _turniness(f)), 2.0 * dt)
 			if _advance(f, f.v * dt):
 				match f.st:
 					"vacate":
+						f.v = 0.0
 						var free := stands.filter(func(s): return not s.busy)
 						if free.is_empty():
 							_remove(f); return
 						var s: Dictionary = free[rng.randi() % free.size()]
 						s.busy = true; f.stand = s
-						var behind: Vector2 = s.p - Vector2(cos(deg_to_rad(90.0 - s.hdg)), sin(deg_to_rad(90.0 - s.hdg))) * 45.0
-						f.path = route(f.pos, behind); f.path.append(s.p); f.s = 0.0
-						f.st = "taxi_in"; f.ac.set_landing_lights(false)
-						say(f, "Runway vacated, taxiing to stand " + s.name)
+						f.st = "vacated"; f.ctl = "G"; f.ask = 0.0; f.nagged = false
+						f.ac.set_landing_lights(false)
+						say(f, "%s Ground, %s, runway %s vacated, request taxi to stand" % [Cfg.cfg().name, call_say(f), rwy_say(f.rw)], "G")
 					"taxi_in":
 						f.st = "parked"; f.timer = 0.0; f.v = 0.0
+						scored.emit(30)
 					"taxi_out":
-						f.st = "hold"; f.v = 0.0
-						say(f, "Tower, %s, holding short runway %s, ready for departure" % [f.tel + " " + spell(f.num), rwy_say(f.rw)])
+						f.st = "hold"; f.v = 0.0; f.ctl = "T"; f.ask = 0.0; f.nagged = false
+						say(f, "%s Tower, %s, holding short runway %s, ready for departure" % [Cfg.cfg().name, call_say(f), rwy_say(f.rw)], "T")
 					"lineup":
 						f.st = "takeoff" if f.clr else "lined"
 						f.d = Vector2(f.pos.x - r.x, f.pos.y - r.y).dot(Vector2(r.ux, r.uy))
@@ -287,8 +359,7 @@ func _step(f: Dictionary, dt: float) -> void:
 				f.st = "takeoff"; changed.emit()
 		"takeoff":
 			f.ac.set_landing_lights(true)
-			var a: float = 2.3 - f.v * 0.009
-			f.v += a * dt
+			f.v += (2.3 - f.v * 0.009) * dt
 			f.d += f.v * dt
 			if f.v > 70.0:
 				f.pitch = move_toward(f.pitch, 15.0, 3.0 * dt)
@@ -300,7 +371,7 @@ func _step(f: Dictionary, dt: float) -> void:
 					f.ac.set_gear(false)
 			if f.alt > 300.0:
 				f.ac.set_landing_lights(false)
-			_place_rwy(f, 0.0)
+			_place_rwy(f)
 			if f.d > r.len + 7000.0:
 				scored.emit(100); _remove(f)
 		"goaround":
@@ -312,20 +383,20 @@ func _step(f: Dictionary, dt: float) -> void:
 			f.d += f.v * dt
 			if f.timer > 5.0:
 				f.ac.set_gear(false)
-			_place_rwy(f, 0.0)
+			_place_rwy(f)
 			if f.d > r.len + 6000.0:
 				_remove(f)
 		"pushback":
 			f.timer += dt
-			if f.timer > 6.0:
-				var back: float = minf(f.timer - 6.0, 40.0) * 0.0
+			if f.timer > 5.0:
 				f.v = -1.4
-				var dir := Vector2(cos(f.hdg), sin(f.hdg))
-				f.pos += dir * f.v * dt
-				f.hdg += dt * 0.035 * (1.0 if f.num.to_int() % 2 == 0 else -1.0)
-				if f.timer > 40.0:
-					_start_taxi_out(f)
-					say(f, "Pushback complete, taxiing to holding point runway " + rwy_say(f.rw))
+				f.pos += Vector2(cos(f.hdg), sin(f.hdg)) * f.v * dt
+				f.hdg += dt * 0.035 * (1.0 if f.cs.hash() % 2 == 0 else -1.0)
+				if f.timer > 38.0:
+					f.v = 0.0
+					f.st = "ready_taxi"; f.ask = 0.0; f.nagged = false
+					say(f, "Pushback complete, request taxi", "G")
+					changed.emit()
 			_place_ground(f)
 		"parked":
 			f.timer += dt
@@ -333,12 +404,12 @@ func _step(f: Dictionary, dt: float) -> void:
 				if f.stand:
 					f.stand.busy = false
 				_remove(f)
-		"hold":
+		"hold", "ready_push", "ready_taxi", "vacated":
 			_place_ground(f)
 
 func _vacate(f: Dictionary) -> void:
 	var r: Dictionary = world.RW[f.rw]
-	var side := 1.0 if f.rw == "26R" else -1.0   # toward the terminals
+	var side: float = r.tside
 	var p0 := Vector2(r.x + r.ux * f.d, r.y + r.uy * f.d)
 	var c := Vector2(r.x + r.ux * (f.d + 110.0), r.y + r.uy * (f.d + 110.0))
 	var goal := astar.get_point_position(astar.get_closest_point(c + Vector2(-r.uy, r.ux) * side * 140.0))
@@ -386,20 +457,25 @@ func _turniness(f: Dictionary) -> float:
 		return 0.0
 	return clampf(absf(angle_difference(f.hdg, a.angle())) / 1.2, 0.0, 1.0)
 
+func _ahead(f: Dictionary, o: Dictionary) -> bool:
+	var d: Vector2 = o.pos - f.pos
+	var l := d.length()
+	return l < 75.0 and l > 0.1 and d.normalized().dot(Vector2(cos(f.hdg), sin(f.hdg))) > 0.75
+
+## true if another aircraft is close ahead; head-on/mutual cases are resolved so one of them keeps moving
 func _blocked(f: Dictionary) -> bool:
-	var dir := Vector2(cos(f.hdg), sin(f.hdg))
 	for o in P:
-		if o == f or o.alt > 1.0 or o.st in ["final", "goaround", "parked"]:
+		if o == f or o.alt > 1.0 or o.st in ["final", "goaround", "parked", "takeoff", "rollout"]:
 			continue
-		var d: Vector2 = o.pos - f.pos
-		var l := d.length()
-		if l < 75.0 and l > 0.1 and d.normalized().dot(dir) > 0.75:
+		if _ahead(f, o):
+			if _ahead(o, f) and o.st in ["taxi_in", "taxi_out", "vacate"] and f.cs < o.cs:
+				continue
 			return true
 	return false
 
-func _place_rwy(f: Dictionary, side: float) -> void:
+func _place_rwy(f: Dictionary) -> void:
 	var r: Dictionary = world.RW[f.rw]
-	f.pos = Vector2(r.x + r.ux * f.d - r.uy * side, r.y + r.uy * f.d + r.ux * side)
+	f.pos = Vector2(r.x + r.ux * f.d, r.y + r.uy * f.d)
 	f.hdg = atan2(r.uy, r.ux)
 	f.ac.position = Kit.P(f.pos.x, f.pos.y, f.alt)
 	f.ac.rotation.y = f.hdg
@@ -412,30 +488,38 @@ func _place_ground(f: Dictionary) -> void:
 	f.ac.pitch = f.pitch
 
 func _remove(f: Dictionary) -> void:
+	if f.stand and f.st != "parked":
+		f.stand.busy = false
 	f.ac.queue_free()
 	P.erase(f)
 	changed.emit()
 
 # ------------------------------------------------------------------ radio
 const DIG := ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "niner"]
+const ALPHA := {"A": "alfa", "B": "bravo", "C": "charlie", "D": "delta", "E": "echo", "F": "foxtrot", "G": "golf", "H": "hotel",
+	"J": "juliett", "K": "kilo", "L": "lima", "M": "mike", "N": "november", "P": "papa", "Q": "quebec", "R": "romeo",
+	"T": "tango", "U": "uniform", "V": "victor", "W": "whiskey", "X": "x-ray", "Y": "yankee", "Z": "zulu"}
+
 static func spell(s: String) -> String:
 	var out := []
 	for ch in s:
-		out.append(DIG[ch.to_int()] if ch >= "0" and ch <= "9" else ch)
+		out.append(DIG[ch.to_int()] if ch >= "0" and ch <= "9" else ALPHA.get(ch, ch))
 	return " ".join(out)
 
 static func rwy_say(n: String) -> String:
-	return spell(n.substr(0, 2)) + (" right" if n.ends_with("R") else " left")
+	var tail := ""
+	if n.ends_with("R"): tail = " right"
+	elif n.ends_with("L"): tail = " left"
+	elif n.ends_with("C"): tail = " center"
+	return spell(n.substr(0, 2)) + tail
 
-func say(f: Dictionary, msg: String) -> void:
-	radio.emit(f.cs, msg)
+static func call_say(f: Dictionary) -> String:
+	return "%s %s" % [f.tel, spell(f.num)]
 
-func find(text: String) -> Dictionary:
-	var s := " " + text.to_lower() + " "
-	for f in P:
-		if s.contains(f.num) or s.contains(f.cs.to_lower()):
-			return f
-	return {}
+## only messages on your frequency are spoken; the rest is shown dimmed
+func say(f: Dictionary, msg: String, ctl := "") -> void:
+	var c: String = ctl if ctl != "" else f.ctl
+	radio.emit(f.cs if mine(c) else "(%s) %s" % ["TWR" if c == "T" else "GND", f.cs], msg)
 
 ## Parse a typed transmission such as "Lufthansa 456 cleared to land runway 26 right".
 func parse(raw: String, selected: Dictionary) -> String:
@@ -444,31 +528,32 @@ func parse(raw: String, selected: Dictionary) -> String:
 		"six": "6", "seven": "7", "eight": "8", "nine": "9", "niner": "9"}
 	for w in words:
 		s = s.replace(" " + w + " ", " " + words[w] + " ")
-	var re := RegEx.create_from_string("(\\d)\\s+(?=\\d)")
-	s = re.sub(s, "$1", true)
+	s = RegEx.create_from_string("(\\d)\\s+(?=\\d)").sub(s, "$1", true)
 	var f := {}
-	var nums := RegEx.create_from_string("\\d+").search_all(s)
-	for m in nums:
-		for o in P:
-			if m.get_string().ends_with(o.num):
-				f = o
+	for o in P:
+		if s.contains(" " + o.num.to_lower() + " ") or s.contains(o.cs.to_lower()) or s.contains(o.num.to_lower()):
+			f = o
 	if f.is_empty() and not selected.is_empty() and P.has(selected):
 		f = selected
 	if f.is_empty():
 		return "(no aircraft with that callsign)"
 	var c := ""
 	if RegEx.create_from_string("go\\s*around").search(s): c = "go"
+	elif RegEx.create_from_string("push\\s*back").search(s): c = "push"
+	elif s.contains("hold position") or s.contains("stop"): c = "hold"
+	elif s.contains("continue"): c = "cont"
 	elif RegEx.create_from_string("line\\s*up").search(s): c = "lineup"
 	elif RegEx.create_from_string("take\\s*off").search(s): c = "takeoff"
+	elif s.contains("taxi") and (s.contains("stand") or s.contains("gate") or s.contains("parking")): c = "stand"
+	elif s.contains("taxi"): c = "taxi"
 	elif s.contains("land"): c = "land"
 	if c == "":
 		say(f, "Say again")
 		return ""
-	var rm := RegEx.create_from_string("(08|26)\\s*(right|left|r|l)\\b").search(s)
-	if rm and c != "go":
-		var rw := rm.get_string(1) + rm.get_string(2).substr(0, 1).to_upper()
-		if rw != f.rw:
+	var rm := RegEx.create_from_string("\\b(\\d\\d)\\s*(right|left|center|centre|r|l|c)?\\b").search(s.replace(f.num.to_lower(), " "))
+	if rm and c in ["land", "lineup", "takeoff", "taxi"]:
+		var rw := rm.get_string(1) + (rm.get_string(2).substr(0, 1).to_upper() if rm.get_string(2) != "" else "")
+		if rw.length() >= 2 and world.RW.has(rw) and rw != f.rw:
 			say(f, "Confirm runway? We are for runway " + rwy_say(f.rw))
 			return ""
-	command(f, c)
-	return ""
+	return command(f, c)

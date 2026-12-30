@@ -31,10 +31,17 @@ func _ready() -> void:
 	tts_ok = OS.get_name() != "Linux" or FileAccess.file_exists("/usr/lib/x86_64-linux-gnu/libspeechd.so.2")
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots="):
-			shot_dir = a.substr(8)
+			shot_dir = a.substr(8); Cfg.started = true
+		elif a.begins_with("--airport="):
+			Cfg.airport = a.substr(10)
+		elif a.begins_with("--position="):
+			Cfg.position = a.substr(11)
+	if not Cfg.started:
+		add_child(Menu.new())
+		return
 	if FileAccess.file_exists("user://quality.txt"):
 		hq = FileAccess.get_file_as_string("user://quality.txt").strip_edges() != "low"
-	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/muc.json"))
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Cfg.cfg().file))
 	_environment()
 	world = World.new()
 	add_child(world)
@@ -66,8 +73,10 @@ func _ready() -> void:
 	traffic.scored.connect(func(p): traffic.score += p; _score())
 	_score()
 	_apply_conditions()
+	hud.menu.connect(func(): Cfg.started = false; get_tree().reload_current_scene())
 	traffic.spawn_arrival(-5200.0)
 	traffic.spawn_departure(true)
+	traffic.spawn_departure(false)
 	if shot_dir != "":
 		_shots()
 
@@ -135,21 +144,24 @@ func _quality_effects() -> void:
 	sun.shadow_enabled = true
 	RenderingServer.directional_shadow_atlas_set_size(8192 if hq else 2048, true)
 
-## sun position for Munich (48.35 N, 11.79 E) on today's date
+## sun direction for the airport; h = local time (hours)
 func _sun_dir(h: float) -> Vector3:
-	var doy: float = Time.get_datetime_dict_from_system().day + (Time.get_datetime_dict_from_system().month - 1) * 30.4
+	var c: Dictionary = Cfg.cfg()
+	var dt := Time.get_datetime_dict_from_system(true)
+	var doy: float = dt.day + (dt.month - 1) * 30.44
 	var decl := deg_to_rad(-23.44) * cos(TAU / 365.0 * (doy + 10.0))
-	var lat := deg_to_rad(48.35)
-	var ha := deg_to_rad((h - 12.5) * 15.0)       # ~CET solar noon at 12:13 + DST approx
+	var lat := deg_to_rad(c.lat)
+	var utc: float = h - Cfg.utc_offset()
+	var solar: float = utc + c.lon / 15.0
+	var ha := deg_to_rad((solar - 12.0) * 15.0)
 	var el := asin(sin(lat) * sin(decl) + cos(lat) * cos(decl) * cos(ha))
 	var az := atan2(sin(ha), cos(ha) * sin(lat) - tan(decl) * cos(lat)) + PI   # from north, clockwise
-	# direction from the ground toward the sun in Godot coords (x east, -z north)
 	return Vector3(sin(az) * cos(el), sin(el), -cos(az) * cos(el))
 
 func _apply_conditions() -> void:
 	if live_time:
-		var t := Time.get_time_dict_from_system()
-		hour = t.hour + t.minute / 60.0
+		var t := Time.get_time_dict_from_system(true)
+		hour = fposmod(t.hour + t.minute / 60.0 + Cfg.utc_offset(), 24.0)
 		hud.time_slider.set_value_no_signal(hour)
 	var d := _sun_dir(hour)
 	var el := asin(d.y)
@@ -228,14 +240,16 @@ func _rain() -> void:
 
 # ------------------------------------------------------------------ loop
 func _process(dt: float) -> void:
+	if world == null:
+		return
 	tA -= dt; tD -= dt
 	if tA < 0.0:
-		tA = randf_range(70.0, 110.0)
-		if traffic.P.size() < 9:
+		tA = randf_range(70.0, 110.0) * [1.6, 1.0, 0.65][Cfg.traffic]
+		if traffic.P.size() < [7, 10, 14][Cfg.traffic]:
 			traffic.spawn_arrival()
 	if tD < 0.0:
-		tD = randf_range(55.0, 95.0)
-		if traffic.P.size() < 9:
+		tD = randf_range(60.0, 100.0) * [1.6, 1.0, 0.65][Cfg.traffic]
+		if traffic.P.size() < [7, 10, 14][Cfg.traffic]:
 			traffic.spawn_departure()
 	traffic.step(dt)
 	drift += Vector2(0.0025, 0.001) * dt
@@ -254,6 +268,8 @@ func _process(dt: float) -> void:
 		cam.rotation = Vector3(pitch_v, yaw, 0)
 
 func _unhandled_input(e: InputEvent) -> void:
+	if world == null:
+		return
 	if e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) and touches.size() < 2:
 		_look(e.relative)
 	elif e is InputEventMouseButton and e.pressed:
