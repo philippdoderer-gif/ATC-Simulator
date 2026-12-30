@@ -260,9 +260,36 @@ FRotator AATCWorld::ViewRotation(double YawDeg, double PitchDeg) const
 	return FRotationMatrix::MakeFromXZ(Dir, U).Rotator();
 }
 
+double AATCWorld::GroundAt(double X, double Y)
+{
+	if (!Tiles) return GroundOffset;
+	const FIntPoint Cell(FMath::FloorToInt(X / 20.0), FMath::FloorToInt(Y / 20.0));
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (const FVector2D* C = GroundCache.Find(Cell))
+		if (Now - C->Y < 12.f) return C->X;
+	// lowest of five samples: skips aircraft, vehicles and jet bridges baked into the photogrammetry
+	FCollisionQueryParams Q(TEXT("ATCGroundAt"), true);
+	const FCollisionObjectQueryParams Static(ECC_WorldStatic);
+	double Best = 1e9;
+	const double Cx = (Cell.X + 0.5) * 20.0, Cy = (Cell.Y + 0.5) * 20.0;
+	const double Off[5][2] = {{0, 0}, {28, 0}, {-28, 0}, {0, 28}, {0, -28}};
+	for (const auto& D : Off)
+	{
+		FHitResult Hit;
+		const FVector A = MapToWorldAbs(Cx + D[0], Cy + D[1], GroundOffset + 300.0);
+		const FVector B = MapToWorldAbs(Cx + D[0], Cy + D[1], GroundOffset - 300.0);
+		if (GetWorld()->LineTraceSingleByObjectType(Hit, A, B, Static, Q))
+			Best = FMath::Min(Best, FVector::DotProduct(Hit.ImpactPoint - O, U) / 100.0);
+	}
+	// keep close to the field level: a miss or a wild value falls back to it
+	const double H = (Best < 1e8 && FMath::Abs(Best - GroundOffset) < 25.0) ? Best + 0.05 : GroundOffset;
+	GroundCache.Add(Cell, FVector2D(H, Now));
+	return H;
+}
+
 void AATCWorld::CalibrateGround()
 {
-	if (bGroundFound || !Ap) return;
+	if (!Ap) return;
 	// trace down onto the 3D tiles at the runway ends: the median height is the airfield level
 	TArray<double> Hs;
 	FCollisionQueryParams Q(TEXT("ATCGround"), true);
@@ -285,11 +312,12 @@ void AATCWorld::CalibrateGround()
 		Hs.Sort();
 		GroundOffset = Hs[Hs.Num() / 2] + 0.05;
 		bGroundFound = true;
+		GroundCache.Reset();
 		bTilesReady = true;
 		TilesMessage.Reset();
 		ApplyConditions();
 	}
-	else if (++GroundTries > 180)
+	else if (++GroundTries > 180 && !bGroundFound)
 	{
 		bGroundFound = true;   // give up and keep the estimate
 		TilesMessage = TEXT("Could not find the ground in the 3D tiles - check your Cesium ion token and internet connection.");
@@ -439,6 +467,12 @@ void AATCWorld::Tick(float Dt)
 	Super::Tick(Dt);
 	if (!bRunning) return;
 	Dt = FMath::Min(Dt, 0.25f);
+	// the tiles keep refining for a while: measure the field level again a few times
+	if (bGroundFound && Tiles && Recalibrations < 10)
+	{
+		RecalTimer += Dt;
+		if (RecalTimer > 12.f) { RecalTimer = 0.f; ++Recalibrations; CalibrateGround(); }
+	}
 	if (!bGroundFound)
 	{
 		GroundTimer += Dt;
@@ -471,7 +505,14 @@ void AATCWorld::SyncAircraft(float Dt)
 			Actors.Add(Cs, A);
 		}
 		const FVector Fwd = E * FMath::Cos(HdgMath) + N * FMath::Sin(HdgMath);
-		A->SetActorLocationAndRotation(MapToWorld(X, Y, AltM), FRotationMatrix::MakeFromXZ(Fwd, U).Rotator());
+		// on and near the ground follow the real surface, higher up the field level
+		double Base = GroundOffset;
+		if (AltM < 450.0)
+		{
+			const double G = GroundAt(X, Y);
+			Base = FMath::Lerp(G, GroundOffset, FMath::Clamp((AltM - 150.0) / 300.0, 0.0, 1.0));
+		}
+		A->SetActorLocationAndRotation(MapToWorldAbs(X, Y, Base + AltM), FRotationMatrix::MakeFromXZ(Fwd, U).Rotator());
 		A->SetPitch((float)PitchDeg);
 		A->SetGear(bGear);
 		A->SetLandingLights(bLights);
@@ -497,7 +538,7 @@ void AATCWorld::SyncAircraft(float Dt)
 	{
 		const atc::ParkedAircraft& P = Sim.parked[i];
 		const FVector Fwd = E * FMath::Cos(P.hdg) + N * FMath::Sin(P.hdg);
-		Parked[i]->SetActorLocationAndRotation(MapToWorld(P.p.x, P.p.y, 0.0), FRotationMatrix::MakeFromXZ(Fwd, U).Rotator());
+		Parked[i]->SetActorLocationAndRotation(MapToWorldAbs(P.p.x, P.p.y, GroundAt(P.p.x, P.p.y)), FRotationMatrix::MakeFromXZ(Fwd, U).Rotator());
 	}
 }
 

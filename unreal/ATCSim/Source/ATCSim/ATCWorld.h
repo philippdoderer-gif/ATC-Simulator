@@ -79,6 +79,9 @@ private:
 	void ApplyConditions();
 	void ApplyQuality();
 	void CalibrateGround();
+	// real ground height (m above the georeference origin) at a map position, traced on the 3D tiles and cached
+	double GroundAt(double X, double Y);
+	FVector MapToWorldAbs(double X, double Y, double HAbs) const { return O + (E * X + N * Y + U * HAbs) * 100.0; }
 	void SyncAircraft(float Dt);
 	void UpdateRain(float Dt);
 	void AddLog(const FString& Who, const FString& Text);
@@ -92,6 +95,9 @@ private:
 	int32 GroundTries = 0;
 	float GroundTimer = 0.f;
 	bool bGroundFound = false;
+	float RecalTimer = 0.f;
+	int32 Recalibrations = 0;
+	TMap<FIntPoint, FVector2D> GroundCache;   // cell -> (height, time traced)
 
 	float Hour = 12.f;
 	bool bLiveTime = true;
