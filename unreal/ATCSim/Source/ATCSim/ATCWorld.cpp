@@ -1,5 +1,8 @@
 #include "ATCWorld.h"
 #include "ATCAircraft.h"
+#include "ATCAirport.h"
+#include "AirportMesh.h"
+#include "Json.h"
 #include "ATCSettings.h"
 #include "ATCUtil.h"
 #include "SATCHud.h"
@@ -8,6 +11,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Cesium3DTileset.h"
 #include "CesiumGeoreference.h"
+#include "CesiumIonRasterOverlay.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -32,8 +36,10 @@
 #include "Widgets/SWeakWidget.h"
 
 
-// Google Photorealistic 3D Tiles on Cesium ion
+// Cesium ion assets: Google Photorealistic 3D Tiles, Cesium World Terrain, Bing Maps aerial imagery
 static const int64 GoogleTilesIonAsset = 2275207;
+static const int64 WorldTerrainIonAsset = 1;
+static const int64 BingAerialIonAsset = 2;
 
 AATCWorld::AATCWorld()
 {
@@ -123,7 +129,16 @@ void AATCWorld::StartGame()
 
 	ApplyQuality();
 	SetupGeoreference();
-	SetupTiles();
+	bModelled = S.Scenery == 0;
+	if (bModelled)
+	{
+		SetupModelled(Json);
+		SetupTerrain();
+	}
+	else
+	{
+		SetupTiles();
+	}
 	for (const atc::ParkedAircraft& P : Sim.parked)
 	{
 		AATCAircraft* A = GetWorld()->SpawnActor<AATCAircraft>();
@@ -204,17 +219,7 @@ void AATCWorld::SetupTiles()
 	if (S.IonToken.IsEmpty() && S.GoogleKey.IsEmpty())
 	{
 		TilesMessage = TEXT("No Cesium ion token: the real airport is not shown. Enter your token in the main menu.");
-		// plain green ground so the simulation still works
-		AStaticMeshActor* G = GetWorld()->SpawnActor<AStaticMeshActor>(MapToWorld(0, 0, -0.2), FRotator::ZeroRotator);
-		if (G)
-		{
-			G->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
-			G->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")));
-			G->SetActorScale3D(FVector(30000, 30000, 1));   // 30 km
-			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")), G);
-			if (M) { M->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.12f, 0.2f, 0.07f)); G->GetStaticMeshComponent()->SetMaterial(0, M); }
-			FlatGround = G;
-		}
+		SpawnFlatGround();
 		bGroundFound = true;
 		return;
 	}
@@ -234,6 +239,65 @@ void AATCWorld::SetupTiles()
 	// sharper tiles at high quality (lower error = more detail)
 	Tiles->SetMaximumScreenSpaceError(S.Quality == 0 ? 8.0 : (S.Quality == 1 ? 12.0 : 16.0));
 	TilesMessage = TEXT("Loading the 3D airport...");
+}
+
+void AATCWorld::SpawnFlatGround()
+{
+	// plain green ground so the simulation still works without terrain
+	AStaticMeshActor* G = GetWorld()->SpawnActor<AStaticMeshActor>(MapToWorld(0, 0, -0.25), FRotator::ZeroRotator);
+	if (!G) return;
+	G->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	G->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")));
+	G->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	G->SetActorRotation(FRotationMatrix::MakeFromXZ(E, U).Rotator());
+	G->SetActorScale3D(FVector(30000, 30000, 1));   // 30 km
+	UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")), G);
+	if (M) { M->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.09f, 0.15f, 0.05f)); G->GetStaticMeshComponent()->SetMaterial(0, M); }
+	FlatGround = G;
+}
+
+// ------------------------------------------------------------------ hand-built airport
+void AATCWorld::SetupModelled(const FString& LayoutJson)
+{
+	atc::JVal Layout, Bld;
+	if (!atc::ParseJson(AtcToS(LayoutJson), Layout)) return;
+	FString BldText;
+	FString BldName = AtcToF(Ap->file);
+	BldName.RemoveFromEnd(TEXT(".json"));
+	const bool bHasBld = FFileHelper::LoadFileToString(BldText, *(FPaths::ProjectContentDir() / TEXT("Data") / (BldName + TEXT("_bld.json"))))
+		&& atc::ParseJson(AtcToS(BldText), Bld);
+	atc::AirportScene Scene;
+	if (!atc::BuildAirport(*Ap, Layout, bHasBld ? &Bld : nullptr, Scene)) return;
+	Field = FVector4(Scene.fx0, Scene.fy0, Scene.fx1, Scene.fy1);
+	Airport = GetWorld()->SpawnActor<AATCAirport>(MapToWorld(0, 0, 0), FRotator::ZeroRotator);
+	if (!Airport) return;
+	Airport->Build(Scene, E, N, U);
+	if (!Airport->HasMaterials())
+		AddLog(TEXT("ATC"), TEXT("Airport materials not found (/Game/ATC/Materials). Restart the editor once so Content/Python/init_unreal.py can create them."));
+}
+
+void AATCWorld::SetupTerrain()
+{
+	const FATCSettings& S = FATCSettings::Get();
+	if (S.IonToken.IsEmpty())
+	{
+		TilesMessage = TEXT("No Cesium ion token: flat ground around the airport. Enter your token in the main menu for real terrain and aerial imagery.");
+		SpawnFlatGround();
+		bGroundFound = true;
+		return;
+	}
+	Tiles = GetWorld()->SpawnActor<ACesium3DTileset>();
+	if (!Tiles) return;
+	Tiles->SetTilesetSource(ETilesetSource::FromCesiumIon);
+	Tiles->SetIonAssetID(WorldTerrainIonAsset);
+	Tiles->SetIonAccessToken(S.IonToken);
+	Tiles->SetMaximumScreenSpaceError(S.Quality == 0 ? 2.0 : (S.Quality == 1 ? 4.0 : 8.0));
+	UCesiumIonRasterOverlay* Img = NewObject<UCesiumIonRasterOverlay>(Tiles, TEXT("AerialImagery"));
+	Img->IonAssetID = BingAerialIonAsset;
+	Img->IonAccessToken = S.IonToken;
+	Tiles->AddInstanceComponent(Img);
+	Img->RegisterComponent();
+	TilesMessage = TEXT("Loading terrain...");
 }
 
 FVector AATCWorld::MapToWorld(double X, double Y, double H) const
@@ -262,7 +326,7 @@ FRotator AATCWorld::ViewRotation(double YawDeg, double PitchDeg) const
 
 double AATCWorld::GroundAt(double X, double Y)
 {
-	if (!Tiles) return GroundOffset;
+	if (!Tiles || bModelled) return GroundOffset;
 	const FIntPoint Cell(FMath::FloorToInt(X / 20.0), FMath::FloorToInt(Y / 20.0));
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (const FVector2D* C = GroundCache.Find(Cell))
@@ -290,10 +354,40 @@ double AATCWorld::GroundAt(double X, double Y)
 void AATCWorld::CalibrateGround()
 {
 	if (!Ap) return;
-	// trace down onto the 3D tiles at the runway ends: the median height is the airfield level
 	TArray<double> Hs;
 	FCollisionQueryParams Q(TEXT("ATCGround"), true);
 	const FCollisionObjectQueryParams Static(ECC_WorldStatic);   // the tiles; aircraft are WorldDynamic
+	if (bModelled)
+	{
+		// terrain under the airfield: the platform goes just above its highest point (clamped against outliers),
+		// so the terrain stays hidden under the grass and pavement
+		for (int32 j = 0; j <= 6; ++j)
+			for (int32 i = 0; i <= 8; ++i)
+			{
+				const double X = FMath::Lerp(Field.X + 300.0, Field.Z - 300.0, i / 8.0), Y = FMath::Lerp(Field.Y + 300.0, Field.W - 300.0, j / 6.0);
+				FHitResult Hit;
+				if (GetWorld()->LineTraceSingleByObjectType(Hit, MapToWorldAbs(X, Y, 1500.0), MapToWorldAbs(X, Y, -1500.0), Static, Q))
+					Hs.Add(FVector::DotProduct(Hit.ImpactPoint - O, U) / 100.0);
+			}
+		if (Hs.Num() >= 20)
+		{
+			Hs.Sort();
+			const double Med = Hs[Hs.Num() / 2];
+			GroundOffset = FMath::Min(Hs.Last(), Med + 6.0) + 0.3;
+			bGroundFound = true;
+			bTilesReady = true;
+			TilesMessage.Reset();
+			if (Airport) Airport->SetActorLocation(MapToWorld(0, 0, 0));
+			ApplyConditions();
+		}
+		else if (++GroundTries > 180 && !bGroundFound)
+		{
+			bGroundFound = true;
+			TilesMessage = TEXT("Could not load the terrain - check your Cesium ion token and internet connection.");
+		}
+		return;
+	}
+	// trace down onto the 3D tiles at the runway ends: the median height is the airfield level
 	for (auto& KV : Sim.RW)
 	{
 		const atc::Runway& R = KV.second;
@@ -459,6 +553,7 @@ void AATCWorld::ApplyConditions()
 	if (Rain) Rain->SetVisibility(Weather == 3);
 	for (auto& KV : Actors) if (KV.Value) KV.Value->SetNight(Night);
 	for (AATCAircraft* A : Parked) if (A) A->SetNight(Night);
+	if (Airport) Airport->SetNight(Night);
 }
 
 // ------------------------------------------------------------------ loop
@@ -478,7 +573,7 @@ void AATCWorld::Tick(float Dt)
 		GroundTimer += Dt;
 		if (GroundTimer > 1.f) { GroundTimer = 0.f; CalibrateGround(); }
 		if (Tiles && !bGroundFound)
-			TilesMessage = FString::Printf(TEXT("Loading the 3D airport... %d%%"), FMath::RoundToInt(Tiles->GetLoadProgress()));
+			TilesMessage = FString::Printf(bModelled ? TEXT("Loading terrain... %d%%") : TEXT("Loading the 3D airport... %d%%"), FMath::RoundToInt(Tiles->GetLoadProgress()));
 	}
 	Sim.Step(Dt);
 	SyncAircraft(Dt);

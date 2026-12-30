@@ -79,6 +79,7 @@ void SATCMenu::Construct(const FArguments& InArgs)
 	}
 	for (const TCHAR* T : {TEXT("Light"), TEXT("Normal"), TEXT("Busy")}) TrafficOpts.Add(MakeShared<FString>(T));
 	for (const TCHAR* T : {TEXT("Epic (strong PC)"), TEXT("High"), TEXT("Laptop (integrated graphics)")}) QualityOpts.Add(MakeShared<FString>(T));
+	for (const TCHAR* T : {TEXT("Modelled airport (hand-built, like a flight simulator)"), TEXT("Google photorealistic 3D (photo scan)")}) SceneryOpts.Add(MakeShared<FString>(T));
 
 	ChildSlot
 	[
@@ -121,6 +122,10 @@ void SATCMenu::Construct(const FArguments& InArgs)
 					]
 					+ SVerticalBox::Slot().AutoHeight()
 					[
+						Row(LOCTEXT("Scenery", "Scenery"), Combo(SceneryOpts, FMath::Clamp(S.Scenery, 0, 1), [](int32 i) { FATCSettings::Get().Scenery = FMath::Clamp(i, 0, 1); }))
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
 						Row(LOCTEXT("Token", "Cesium ion token"),
 							SNew(SEditableTextBox)
 							.IsPassword(true)
@@ -149,12 +154,13 @@ void SATCMenu::Construct(const FArguments& InArgs)
 							"Select a flight strip, then use the buttons or type a call, e.g. \"Lufthansa 456 cleared to land runway 26 right\", "
 							"\"DLH123 heading 250 descend 5000\".\n"
 							"Drag with the left mouse button to look around, mouse wheel to zoom, click an aircraft to select it.\n"
-							"The real airport comes from Google Photorealistic 3D Tiles via Cesium ion (free account: ion.cesium.com -> Access Tokens)."))
+							"Modelled scenery: the airport is built from OpenStreetMap data; with a Cesium ion token (free: ion.cesium.com -> Access Tokens) "
+							"the surroundings show real terrain with aerial imagery. Google photorealistic 3D also needs the token."))
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)
 					[
 						SNew(STextBlock).ColorAndOpacity(FLinearColor(0.5f, 0.54f, 0.6f)).Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
-						.Text(LOCTEXT("Credits", "Airport layout (c) OpenStreetMap contributors (ODbL). 3D imagery (c) Google, shown via Cesium."))
+						.Text(LOCTEXT("Credits", "Airport layout (c) OpenStreetMap contributors (ODbL). Terrain and imagery via Cesium ion (Bing Maps); 3D imagery (c) Google."))
 					]
 				]
 			]

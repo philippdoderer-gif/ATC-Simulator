@@ -29,6 +29,7 @@ void FATCSettings::Load()
 		const bool bIntegrated = Gpu.Contains(TEXT("Intel")) && !Gpu.Contains(TEXT("Arc"));
 		Quality = bIntegrated ? 2 : 0;
 	}
+	GConfig->GetInt(GSection, TEXT("Scenery"), Scenery, GGameUserSettingsIni);
 	GConfig->GetString(GSection, TEXT("IonToken"), IonToken, GGameUserSettingsIni);
 	GConfig->GetString(GSection, TEXT("GoogleKey"), GoogleKey, GGameUserSettingsIni);
 }
@@ -40,6 +41,7 @@ void FATCSettings::Save() const
 	GConfig->SetString(GSection, TEXT("Position"), *Position, GGameUserSettingsIni);
 	GConfig->SetInt(GSection, TEXT("Traffic"), Traffic, GGameUserSettingsIni);
 	GConfig->SetInt(GSection, TEXT("Quality"), Quality, GGameUserSettingsIni);
+	GConfig->SetInt(GSection, TEXT("Scenery"), Scenery, GGameUserSettingsIni);
 	GConfig->SetString(GSection, TEXT("IonToken"), *IonToken, GGameUserSettingsIni);
 	GConfig->SetString(GSection, TEXT("GoogleKey"), *GoogleKey, GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);

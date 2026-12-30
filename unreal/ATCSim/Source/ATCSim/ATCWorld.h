@@ -1,4 +1,5 @@
-// Owns the simulation and builds the scene: Cesium georeference + Google Photorealistic 3D Tiles of the real airport,
+// Owns the simulation and builds the scene: Cesium georeference, the hand-built airport (AATCAirport) on Cesium World
+// Terrain with aerial imagery - or, as an option, Google Photorealistic 3D Tiles of the real airport -
 // sky atmosphere, sun and moon, volumetric clouds, height fog, post process, aircraft actors, rain, HUD and menu.
 #pragma once
 #include "CoreMinimal.h"
@@ -7,6 +8,7 @@
 #include "ATCWorld.generated.h"
 
 class AATCAircraft;
+class AATCAirport;
 class ACesiumGeoreference;
 class ACesium3DTileset;
 class ADirectionalLight;
@@ -75,6 +77,9 @@ public:
 private:
 	void SetupGeoreference();
 	void SetupTiles();
+	void SetupModelled(const FString& LayoutJson);
+	void SetupTerrain();
+	void SpawnFlatGround();
 	void SetupEnvironment();
 	void ApplyConditions();
 	void ApplyQuality();
@@ -108,6 +113,9 @@ private:
 
 	UPROPERTY() ACesiumGeoreference* Geo = nullptr;
 	UPROPERTY() ACesium3DTileset* Tiles = nullptr;
+	UPROPERTY() AATCAirport* Airport = nullptr;
+	bool bModelled = false;              // hand-built airport (else Google 3D tiles)
+	FVector4 Field = FVector4(0, 0, 0, 0);   // airfield rectangle in map metres (x0, y0, x1, y1)
 	UPROPERTY() ADirectionalLight* Sun = nullptr;
 	UPROPERTY() ADirectionalLight* Moon = nullptr;
 	UPROPERTY() ASkyLight* SkyLight = nullptr;

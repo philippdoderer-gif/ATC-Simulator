@@ -19,5 +19,5 @@ private:
 	TSharedRef<SWidget> Combo(TArray<TSharedPtr<FString>>& Options, int32 Initial, TFunction<void(int32)> OnPick);
 
 	TWeakObjectPtr<AATCWorld> World;
-	TArray<TSharedPtr<FString>> AirportOpts, PositionOpts, TrafficOpts, QualityOpts;
+	TArray<TSharedPtr<FString>> AirportOpts, PositionOpts, TrafficOpts, QualityOpts, SceneryOpts;
 };

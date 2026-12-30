@@ -1,7 +1,10 @@
 # ATC Simulator – Unreal Engine 5
 
-Echte Flughäfen in 3D (Google Photorealistic 3D Tiles über Cesium), Himmel mit echter Sonne, Wolken, Nebel, Regen,
-Lumen-Licht, dazu die komplette Simulation aus der Web-/Godot-Version: Tower, Ground, Center/Radar, Funkbefehle per Text.
+Nachgebaute Flughäfen wie in einem Flugsimulator: Pisten mit Markierungen und Befeuerung, Vorfelder, Rollwege,
+Terminals mit Glasfassaden, Fluggastbrücken, Hangars, Parkhäuser und der Tower – modelliert aus OpenStreetMap-Daten,
+mit Fotomaterialien und prozeduralen Fassaden. Drumherum echtes Gelände mit Luftbildern (Cesium World Terrain + Bing),
+Himmel mit echter Sonne, Wolken, Nebel, Regen, dazu die komplette Simulation aus der Web-/Godot-Version.
+Alternativ im Menü: Google Photorealistic 3D Tiles (Foto-Scan).
 
 ## Einmalig installieren
 
@@ -23,7 +26,14 @@ Lumen-Licht, dazu die komplette Simulation aus der Web-/Godot-Version: Tower, Gr
 5. Im Menü den **Cesium-ion-Token** einfügen, Flughafen und Position wählen → **Start**.
    Der Token wird lokal gespeichert (GameUserSettings.ini), nicht im Repo.
 
-Ohne Token läuft die Simulation auf einer grünen Fläche – zum Testen reicht das.
+Ohne Token steht der nachgebaute Flughafen auf einer grünen Fläche – zum Testen reicht das.
+
+**Beim ersten Editorstart** baut das Skript `Content/Python/init_unreal.py` automatisch die Texturen und Materialien
+(`Content/ATC/...`, dauert 1–3 Minuten, Shader werden kompiliert). Fehlen sie, sieht der Flughafen einfarbig aus und im
+Funk-Log steht ein Hinweis – dann den Editor einmal neu starten oder im *Output Log* (Python) eingeben:
+`import init_unreal; init_unreal.build(force=True)`.
+
+**Szenerie** im Menü: *Modelled airport* (Standard, nachgebaut) oder *Google photorealistic 3D* (Foto-Scan).
 
 ## Bedienung
 
@@ -49,11 +59,14 @@ Ich korrigiere den Code und du holst dir den neuen Stand.
 
 ```
 ATCSim/
-  ATCSim.uproject            Projekt (Cesium-Plugin aktiv)
+  ATCSim.uproject            Projekt (Plugins: Cesium, Procedural Mesh, Python)
   Config/                    Lumen, Ray Tracing, Startkarte, GameMode
-  Content/Data/*.json        Flughafendaten (OSM: Bahnen, Rollwege, Gates)
+  Content/Data/*.json        Flughafendaten (OSM: Bahnen, Rollwege, Gates; *_bld.json: Gebäude)
+  Content/Python/            init_unreal.py: baut Texturen + Materialien beim Editorstart
+  SourceArt/Textures/        PBR-Fotos (Poly Haven, CC0) für Boden, Wände, Dächer
   Source/ATCSim/
-    Core/                    reine C++-Simulation (ohne Unreal, mit g++ getestet)
+    Core/                    reine C++-Simulation und Flughafen-Geometrie (ohne Unreal, mit g++ getestet)
+    ATCAirport.*             nachgebauter Flughafen: Meshes, Befeuerung, Autos, Flutlicht
     ATCWorld.*               Cesium, Himmel/Sonne/Wetter, Flugzeuge, Sim-Schleife
     ATCAircraft.*            Flugzeug aus Grundformen + Lichter (später echte Modelle)
     ATCTowerPawn.*           Kamera im echten Tower
@@ -61,4 +74,4 @@ ATCSim/
 ```
 
 Nur Simulation – nicht für echte Navigation. Kartendaten © OpenStreetMap-Mitwirkende (ODbL),
-3D-Daten © Google, über Cesium.
+Gelände/Luftbilder über Cesium ion (Bing Maps), 3D-Daten © Google über Cesium, Texturen Poly Haven (CC0).

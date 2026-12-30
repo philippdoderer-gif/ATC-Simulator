@@ -6,7 +6,7 @@ public class ATCSim : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[] {
-			"Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore", "CesiumRuntime"
+			"Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore", "CesiumRuntime", "ProceduralMeshComponent"
 		});
 		// the simulation core (Core/) is plain C++ and shared with the command-line tests
 		PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "Core"));
