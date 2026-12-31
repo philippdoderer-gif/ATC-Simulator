@@ -9,7 +9,7 @@ import traceback
 
 import unreal
 
-VERSION = "1"
+VERSION = "2"
 ROOT = "/Game/ATC"
 TEX = ROOT + "/Textures"
 MAT = ROOT + "/Materials"
@@ -486,6 +486,21 @@ def build_vertex_colour(name, metal, rough, emissive=None, two_sided=False, glas
     return m
 
 
+def build_tower_glass():
+    # clear, slightly tinted glass of the tower cab: the controller looks out through it
+    m = material("M_ATC_TowerGlass")
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_FORWARD_SHADING)
+    out(m, vector(m, "Tint", (0.06, 0.09, 0.1), -500, 0), "", MP.MP_BASE_COLOR)
+    out(m, scalar(m, "Opacity", 0.1, -500, 150), "", MP.MP_OPACITY)
+    out(m, const(m, 0.04, -500, 250), "", MP.MP_ROUGHNESS)
+    out(m, const(m, 0.0, -500, 350), "", MP.MP_METALLIC)
+    out(m, const(m, 0.6, -500, 450), "", MP.MP_SPECULAR)
+    finish(m)
+    return m
+
+
 def build_lamp():
     m = material("M_ATC_Lamp")
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
@@ -547,7 +562,8 @@ def build(force=False):
     build_facade(tex)
     build_roof(tex)
     build_vertex_colour("M_ATC_Detail", 0.15, 0.55)
-    build_vertex_colour("M_ATC_Glass", 0.95, 0.05, emissive=(1.2, 1.0, 0.75), two_sided=True, glass=True)
+    build_vertex_colour("M_ATC_Glass", 0.95, 0.05, emissive=(1.2, 1.0, 0.75), two_sided=False, glass=True)
+    build_tower_glass()
     build_vertex_colour("M_ATC_Glow", 0.2, 0.5, emissive=(40.0, 36.0, 30.0))
     build_lamp()
     build_instanced()

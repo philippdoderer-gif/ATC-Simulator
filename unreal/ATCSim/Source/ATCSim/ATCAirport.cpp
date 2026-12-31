@@ -31,7 +31,7 @@ const FKindInfo GKinds[atc::MK_Count] = {
 	{TEXT("M_ATC_Detail"), FLinearColor(0.5f, 0.52f, 0.54f), false, true},
 	{TEXT("M_ATC_Glass"), FLinearColor(0.1f, 0.15f, 0.2f), true, true},
 	{TEXT("M_ATC_Detail"), FLinearColor(0.8f, 0.8f, 0.78f), false, true},
-	{TEXT("M_ATC_Glass"), FLinearColor(0.05f, 0.08f, 0.1f), true, true},
+	{TEXT("M_ATC_TowerGlass"), FLinearColor(0.05f, 0.08f, 0.1f), false, false},
 	{TEXT("M_ATC_Detail"), FLinearColor(0.4f, 0.42f, 0.44f), false, true},
 	{TEXT("M_ATC_Glow"), FLinearColor(0.2f, 0.2f, 0.2f), true, true},
 };
@@ -118,6 +118,14 @@ void AATCAirport::Build(const atc::AirportScene& S, const FVector& E, const FVec
 		}
 		Mesh->CreateMeshSection(K, Pos, Idx, Nrm, UV0, UV1, TArray<FVector2D>(), TArray<FVector2D>(), Col, Tan, false);
 		const FKindInfo& Info = GKinds[K];
+		if (K == atc::MK_TowerGlass)
+		{
+			// the controller sits inside the cab: clear glass, or no glass at all if the material is missing
+			UMaterialInterface* G = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/ATC/Materials/M_ATC_TowerGlass.M_ATC_TowerGlass"));
+			if (G) Mesh->SetMaterial(K, G);
+			else Mesh->SetMeshSectionVisible(K, false);
+			continue;
+		}
 		UMaterialInterface* M = nullptr;
 		if (Info.bNight) M = Mat(Info.Material, Info.Fallback, true);
 		else
