@@ -573,7 +573,10 @@ void AATCWorld::Tick(float Dt)
 		GroundTimer += Dt;
 		if (GroundTimer > 1.f) { GroundTimer = 0.f; CalibrateGround(); }
 		if (Tiles && !bGroundFound)
-			TilesMessage = FString::Printf(bModelled ? TEXT("Loading terrain... %d%%") : TEXT("Loading the 3D airport... %d%%"), FMath::RoundToInt(Tiles->GetLoadProgress()));
+		{
+			const int32 Pct = FMath::RoundToInt(Tiles->GetLoadProgress());
+			TilesMessage = bModelled ? FString::Printf(TEXT("Loading terrain... %d%%"), Pct) : FString::Printf(TEXT("Loading the 3D airport... %d%%"), Pct);
+		}
 	}
 	Sim.Step(Dt);
 	SyncAircraft(Dt);
